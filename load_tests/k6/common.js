@@ -43,6 +43,9 @@ function postJson(path, payload, extraHeaders) {
 }
 
 function authHeaders(current) {
+  if (current && current.user && current.expiresAt <= Date.now() + 60_000) {
+    ensureSession(current.user);
+  }
   return { Authorization: `Bearer ${current.accessToken}` };
 }
 
@@ -82,6 +85,7 @@ function loginUser(user) {
   }
   const body = response.json();
   return {
+    user,
     email: user.email,
     accessToken: body.access_token,
     refreshToken: body.refresh_token,
