@@ -44,7 +44,8 @@ def main() -> None:
     token_a = login_user(base_url, tenant_a["owner"])["access_token"]
     token_b = login_user(base_url, tenant_b["owner"])["access_token"]
     b_doc = tenant_b["documents"][0]
-    b_marker = b_doc["marker"]
+    b_name = b_doc.get("file_name") or b_doc.get("title") or str(b_doc["id"])
+    b_marker = b_doc.get("marker") or b_name
 
     checks: list[dict[str, Any]] = []
     with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
@@ -82,7 +83,7 @@ def main() -> None:
         leaked = False
         if search_response.status_code == 200:
             for item in search_response.json().get("results", []):
-                if item.get("document_id") == b_doc["id"] or b_doc["file_name"] in item.get("document_title", ""):
+                if item.get("document_id") == b_doc["id"] or (b_name and b_name in item.get("document_title", "")):
                     leaked = True
                     break
         checks.append(

@@ -84,56 +84,8 @@ jobs:
           TARGET_URL="${{ inputs.target_api_url || vars.SIM_TARGET_API_URL || 'https://api-e-k-p-neshaki091.duckdns.org' }}"
           mkdir -p load_tests/reports load_tests/.runtime
           python load_tests/generate_fixtures.py
-          if [ -n "$SUPABASE_DB_URL" ]; then
-            python - << 'EOF'
-          import asyncio, json, os
-          import asyncpg, httpx
-
-          async def export_cfg():
-              dsn = os.environ["SUPABASE_DB_URL"].strip().replace("postgresql+asyncpg://", "postgresql://").replace("postgres://", "postgresql://")
-              conn = await asyncpg.connect(dsn, statement_cache_size=0)
-              try:
-                  rows = await conn.fetch("SELECT tenant_id, email, password, role FROM ux_sim_users ORDER BY created_at ASC LIMIT 30")
-              finally:
-                  await conn.close()
-              if not rows:
-                  raise SystemExit("ux_sim_users empty")
-              by_t = {}
-              for r in rows:
-                  by_t.setdefault(str(r["tenant_id"]), []).append({"email": r["email"], "password": r["password"], "role": r["role"]})
-              tenants = list(by_t.values())
-              t_a = tenants[0]
-              owner_a = next((u for u in t_a if u["role"] == "OWNER"), t_a[0])
-              users_a = [u for u in t_a if u["email"] != owner_a["email"]] or [owner_a]
-              owner_b = (tenants[1][0] if len(tenants) > 1 else owner_a)
-              base_url = os.environ["TARGET_URL"].rstrip("/")
-              docs_b = []
-              async with httpx.AsyncClient(base_url=base_url, timeout=20.0) as client:
-                  lr = await client.post("/api/v1/auth/login", json={"email": owner_b["email"], "password": owner_b["password"]})
-                  if lr.status_code == 200:
-                      tok = lr.json()["access_token"]
-                      dr = await client.get("/api/v1/documents", headers={"Authorization": f"Bearer {tok}"})
-                      if dr.status_code == 200:
-                          items = dr.json() if isinstance(dr.json(), list) else dr.json().get("items", [])
-                          docs_b = [{"id": d["id"], "title": d.get("title", "")} for d in items[:3]]
-              cfg = {
-                  "base_url": base_url,
-                  "tenants": {
-                      "a": {"owner": owner_a, "users": users_a},
-                      "b": {"owner": owner_b, "documents": docs_b},
-                  },
-              }
-              with open("load_tests/.runtime/config.json", "w", encoding="utf-8") as f:
-                  json.dump(cfg, f, indent=2)
-              print(f"Exported {len(users_a)} employees + owner from Supabase ux_sim_users.")
-
-          os.environ["TARGET_URL"] = "${{ inputs.target_api_url || vars.SIM_TARGET_API_URL || 'https://api-e-k-p-neshaki091.duckdns.org' }}"
-          asyncio.run(export_cfg())
-          EOF
-          else
-            python load_tests/seed_test_data.py --base-url "$TARGET_URL"
-          fi
-          python -c "import json; c=json.load(open('load_tests/.runtime/config.json')); assert len(c['tenants']['a']['users']) > 0, 'Seed failed: 0 employees in config.json'"
+          python load_tests/seed_test_data.py --base-url "$TARGET_URL" --from-supabase
+          python -c "import json; c=json.load(open('load_tests/.runtime/config.json')); assert len(c['tenants']['a']['users']) > 0 and len(c['tenants']['b']['documents']) > 0, 'Seed failed: incomplete config.json'"
           python load_tests/idor_probe.py
           python load_tests/sse_probe.py
 

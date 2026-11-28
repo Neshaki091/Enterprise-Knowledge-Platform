@@ -10,7 +10,9 @@ trùng tên/hash thì lấy bản ghi cũ. Không xoá dữ liệu.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -144,12 +146,48 @@ def _tenant_config(
     }
 
 
+def _load_supabase_tenants(supabase_url: str) -> list[dict[str, Any]]:
+    """Đọc danh sách user đã seed từ bảng ux_sim_users trên Supabase Cloud."""
+    import asyncpg
+
+    dsn = (
+        supabase_url.strip()
+        .replace("postgresql+asyncpg://", "postgresql://")
+        .replace("postgres://", "postgresql://")
+    )
+
+    async def _fetch() -> list[Any]:
+        conn = await asyncpg.connect(dsn, statement_cache_size=0)
+        try:
+            return await conn.fetch(
+                "SELECT tenant_id, email, password, role FROM ux_sim_users ORDER BY created_at ASC LIMIT 100"
+            )
+        finally:
+            await conn.close()
+
+    rows = asyncio.run(_fetch())
+    by_tenant: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        tid = str(row["tenant_id"])
+        by_tenant.setdefault(tid, []).append(
+            {"email": row["email"], "password": row["password"], "role": row["role"]}
+        )
+    tenants: list[dict[str, Any]] = []
+    for tid, members in by_tenant.items():
+        owner = next((u for u in members if u["role"] == "OWNER"), members[0])
+        employees = [u for u in members if u["email"] != owner["email"]]
+        tenants.append({"tenant_id": tid, "owner": owner, "users": employees or [owner]})
+    tenants.sort(key=lambda t: len(t["users"]), reverse=True)
+    return tenants
+
+
 def seed(
     base_url: str,
     prefix: str,
     password: str,
     refresh_fixtures: bool,
     with_large: bool,
+    from_supabase: bool = False,
 ) -> Path:
     base_url = base_url.rstrip("/")
     prefix = prefix.strip().lower()
@@ -162,36 +200,63 @@ def seed(
     else:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
+    supabase_url = os.getenv("SUPABASE_DB_URL", "").strip()
+    sb_tenants = _load_supabase_tenants(supabase_url) if (from_supabase and supabase_url) else []
+
     with httpx.Client(timeout=TIMEOUT, trust_env=False) as client:
-        owner_a = {
-            "email": f"{prefix}.owner.a@example.com",
-            "password": password,
-            "full_name": "Load Test Owner A",
-            "tenant_name": "EKP Load Test A",
-            "tenant_slug": f"{prefix}-a",
-        }
-        token_a = _register_or_login(client, base_url, **owner_a)
+        if len(sb_tenants) >= 2:
+            t_a, t_b = sb_tenants[0], sb_tenants[1]
+            owner_a = {
+                "email": t_a["owner"]["email"],
+                "password": t_a["owner"]["password"],
+                "tenant_name": "Supabase Seeded Tenant A",
+                "tenant_slug": f"sb-a-{t_a['tenant_id'][:8]}",
+            }
+            token_a = login(base_url, owner_a["email"], owner_a["password"], client=client)
+            employees = t_a["users"]
 
-        employee_specs: list[dict[str, Any]] = []
-        for index in range(1, 10):
-            employee_specs.append(
-                {
-                    "email": f"{prefix}.emp{index:02d}.a@example.com",
-                    "password": password,
-                    "full_name": f"Load Test Employee {index:02d}",
-                    "role": "EMPLOYEE",
-                }
-            )
-        employees = _add_members(client, base_url, token_a["access_token"], employee_specs)
+            owner_b = {
+                "email": t_b["owner"]["email"],
+                "password": t_b["owner"]["password"],
+                "tenant_name": "Supabase Seeded Tenant B",
+                "tenant_slug": f"sb-b-{t_b['tenant_id'][:8]}",
+            }
+            token_b = login(base_url, owner_b["email"], owner_b["password"], client=client)
+            used_password_hint = "Tài khoản lấy từ bảng Supabase ux_sim_users"
+        else:
+            owner_a = {
+                "email": f"{prefix}.owner.a@example.com",
+                "password": password,
+                "full_name": "Load Test Owner A",
+                "tenant_name": "EKP Load Test A",
+                "tenant_slug": f"{prefix}-a",
+            }
+            token_a = _register_or_login(client, base_url, **owner_a)
 
-        owner_b = {
-            "email": f"{prefix}.owner.b@example.com",
-            "password": password,
-            "full_name": "Load Test Owner B",
-            "tenant_name": "EKP Load Test B",
-            "tenant_slug": f"{prefix}-b",
-        }
-        token_b = _register_or_login(client, base_url, **owner_b)
+            employee_specs: list[dict[str, Any]] = []
+            for index in range(1, 10):
+                employee_specs.append(
+                    {
+                        "email": f"{prefix}.emp{index:02d}.a@example.com",
+                        "password": password,
+                        "full_name": f"Load Test Employee {index:02d}",
+                        "role": "EMPLOYEE",
+                    }
+                )
+            employees = [
+                {"email": item["email"], "password": password, "role": "EMPLOYEE"}
+                for item in _add_members(client, base_url, token_a["access_token"], employee_specs)
+            ]
+
+            owner_b = {
+                "email": f"{prefix}.owner.b@example.com",
+                "password": password,
+                "full_name": "Load Test Owner B",
+                "tenant_name": "EKP Load Test B",
+                "tenant_slug": f"{prefix}-b",
+            }
+            token_b = _register_or_login(client, base_url, **owner_b)
+            used_password_hint = "Mật khẩu synthetic nằm trong file .runtime/config.json (đã gitignore)"
 
         docs_a = [
             _upload_seed_document(
@@ -226,22 +291,19 @@ def seed(
         "base_url": base_url,
         "prefix": prefix,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "password_hint": "Mật khẩu synthetic nằm trong file .runtime/config.json (đã gitignore)",
+        "password_hint": used_password_hint,
         "tenants": {
             "a": _tenant_config(
                 token_a,
-                {"email": owner_a["email"], "password": password, "role": "OWNER"},
-                [
-                    {"email": item["email"], "password": password, "role": "EMPLOYEE"}
-                    for item in employees
-                ],
+                {"email": owner_a["email"], "password": owner_a["password"], "role": "OWNER"},
+                employees,
                 docs_a,
                 owner_a["tenant_name"],
                 owner_a["tenant_slug"],
             ),
             "b": _tenant_config(
                 token_b,
-                {"email": owner_b["email"], "password": password, "role": "OWNER"},
+                {"email": owner_b["email"], "password": owner_b["password"], "role": "OWNER"},
                 [],
                 docs_b,
                 owner_b["tenant_name"],
@@ -267,6 +329,7 @@ def main() -> None:
     parser.add_argument("--password", default=DEFAULT_PASSWORD, help="Mật khẩu synthetic")
     parser.add_argument("--refresh-fixtures", action="store_true")
     parser.add_argument("--large", action="store_true", help="Sinh thêm fixture 24MB")
+    parser.add_argument("--from-supabase", action="store_true", help="Tái sử dụng tài khoản từ bảng ux_sim_users (SUPABASE_DB_URL)")
     args = parser.parse_args()
     seed(
         base_url=args.base_url,
@@ -274,6 +337,7 @@ def main() -> None:
         password=args.password,
         refresh_fixtures=args.refresh_fixtures,
         with_large=args.large,
+        from_supabase=args.from_supabase,
     )
 
 
