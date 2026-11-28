@@ -70,19 +70,58 @@ jobs:
         if: steps.window.outputs.active == 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install httpx
+          pip install httpx asyncpg
 
       - name: Setup k6
         if: steps.window.outputs.active == 'true'
         uses: grafana/setup-k6-action@v1
 
-      - name: Seed Synthetic Tenants & Run IDOR / SSE Probes
+      - name: Load Users from Supabase (or Seed) & Run IDOR / SSE Probes
         if: steps.window.outputs.active == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           TARGET_URL="${{ inputs.target_api_url || vars.SIM_TARGET_API_URL || 'https://api-e-k-p-neshaki091.duckdns.org' }}"
-          mkdir -p load_tests/reports
+          mkdir -p load_tests/reports load_tests/.runtime
           python load_tests/generate_fixtures.py
-          python load_tests/seed_test_data.py --base-url "$TARGET_URL"
+          if [ -n "$SUPABASE_DB_URL" ]; then
+            python - << 'EOF'
+          import asyncio, json, os
+          import asyncpg
+
+          async def export_cfg():
+              dsn = os.environ["SUPABASE_DB_URL"].strip().replace("postgresql+asyncpg://", "postgresql://").replace("postgres://", "postgresql://")
+              conn = await asyncpg.connect(dsn, statement_cache_size=0)
+              try:
+                  rows = await conn.fetch("SELECT tenant_id, email, password, role FROM ux_sim_users ORDER BY created_at ASC LIMIT 30")
+              finally:
+                  await conn.close()
+              if not rows:
+                  raise SystemExit("ux_sim_users empty")
+              by_t = {}
+              for r in rows:
+                  by_t.setdefault(str(r["tenant_id"]), []).append({"email": r["email"], "password": r["password"], "role": r["role"]})
+              tenants = list(by_t.values())
+              t_a = tenants[0]
+              owner_a = next((u for u in t_a if u["role"] == "OWNER"), t_a[0])
+              users_a = [u for u in t_a if u["email"] != owner_a["email"]] or [owner_a]
+              cfg = {
+                  "base_url": os.environ["TARGET_URL"].rstrip("/"),
+                  "tenants": {
+                      "a": {"owner": owner_a, "users": users_a},
+                      "b": {"owner": (tenants[1][0] if len(tenants) > 1 else owner_a)},
+                  },
+              }
+              with open("load_tests/.runtime/config.json", "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, indent=2)
+              print(f"Exported {len(users_a)} employees + owner from Supabase ux_sim_users.")
+
+          os.environ["TARGET_URL"] = "${{ inputs.target_api_url || vars.SIM_TARGET_API_URL || 'https://api-e-k-p-neshaki091.duckdns.org' }}"
+          asyncio.run(export_cfg())
+          EOF
+          else
+            python load_tests/seed_test_data.py --base-url "$TARGET_URL"
+          fi
           python -c "import json; c=json.load(open('load_tests/.runtime/config.json')); assert len(c['tenants']['a']['users']) > 0, 'Seed failed: 0 employees in config.json'"
           python load_tests/idor_probe.py
           python load_tests/sse_probe.py
