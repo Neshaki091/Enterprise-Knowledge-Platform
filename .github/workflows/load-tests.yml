@@ -38,6 +38,7 @@ jobs:
   load-test:
     name: Run k6 & Python Load/Security Probes
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - name: Check Schedule Window (2026-11-30 to 2027-01-30 UTC+7)
@@ -82,6 +83,7 @@ jobs:
           mkdir -p load_tests/reports
           python load_tests/generate_fixtures.py
           python load_tests/seed_test_data.py --base-url "$TARGET_URL"
+          python -c "import json; c=json.load(open('load_tests/.runtime/config.json')); assert len(c['tenants']['a']['users']) > 0, 'Seed failed: 0 employees in config.json'"
           python load_tests/idor_probe.py
           python load_tests/sse_probe.py
 
