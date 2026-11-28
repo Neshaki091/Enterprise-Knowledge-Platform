@@ -109,7 +109,7 @@ jobs:
                   "base_url": os.environ["TARGET_URL"].rstrip("/"),
                   "tenants": {
                       "a": {"owner": owner_a, "users": users_a},
-                      "b": {"owner": (tenants[1][0] if len(tenants) > 1 else owner_a)},
+                      "b": {"owner": (tenants[1][0] if len(tenants) > 1 else owner_a), "documents": []},
                   },
               }
               with open("load_tests/.runtime/config.json", "w", encoding="utf-8") as f:
