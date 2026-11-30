@@ -4,7 +4,8 @@ Router Endpoints cho Tìm kiếm Lai (Hybrid Search).
 Cung cấp endpoint tìm kiếm tri thức nội bộ được bảo vệ bởi TenantContext (SEC-003, SEC-004).
 """
 
-from fastapi import APIRouter, Depends, status
+import asyncio
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.context import get_current_tenant_context, TenantContext
@@ -13,6 +14,12 @@ from app.schemas.search import SearchRequest, SearchResponse
 from app.services.search_service import SearchService
 
 router = APIRouter()
+
+# Giới hạn số phiên hybrid search xử lý đồng thời trên 1 worker e2-micro;
+# từ chối nhanh bằng HTTP 429 thay vì xếp hàng 40-60 VU gây nghẽn DB pool / 500.
+_MAX_INFLIGHT_SEARCHES = 8
+_inflight_searches = 0
+_search_gate_lock = asyncio.Lock()
 
 
 @router.post(
@@ -34,9 +41,22 @@ async def search_hybrid(
     - Trả về Parent Chunk giàu ngữ cảnh cho LLM.
     """
     scope = ensure_department_allowed(context, request.department_id)
-    return await SearchService.hybrid_search(
-        db,
-        context.tenant_id,
-        request,
-        allowed_department_ids=scope,
-    )
+    global _inflight_searches
+    async with _search_gate_lock:
+        if _inflight_searches >= _MAX_INFLIGHT_SEARCHES:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Hệ thống tìm kiếm đang quá tải, vui lòng thử lại sau.",
+                headers={"Retry-After": "2"},
+            )
+        _inflight_searches += 1
+    try:
+        return await SearchService.hybrid_search(
+            db,
+            context.tenant_id,
+            request,
+            allowed_department_ids=scope,
+        )
+    finally:
+        async with _search_gate_lock:
+            _inflight_searches = max(0, _inflight_searches - 1)

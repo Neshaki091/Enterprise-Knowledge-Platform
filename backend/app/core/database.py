@@ -28,8 +28,9 @@ from app.core import rls
 engine = create_async_engine(
     settings.async_database_url,
     echo=settings.DEBUG,
-    pool_size=10,
-    max_overflow=5,
+    pool_size=12,
+    max_overflow=6,
+    pool_timeout=15,
     pool_pre_ping=True,
 )
 

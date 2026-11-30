@@ -130,26 +130,18 @@ class SearchService:
                 detail="Truy cập bị từ chối: Bạn không có quyền tìm kiếm tài liệu của phòng ban khác",
             )
 
-        # 1. DENSE (embedding API) + SPARSE (PostgreSQL FTS) SONG SONG.
-        # Embedding là network I/O, FTS là DB I/O; gộp lại để latency = max thay vì sum.
+        # 1. Trả connection PostgreSQL về pool trước khi gọi Embedding API bên ngoài
+        # để tránh giữ IDLE IN TRANSACTION suốt network I/O dưới tải cao (40-60 VU).
         if query_vector is None:
-            embedding_task = asyncio.create_task(
-                EmbeddingService.get_embedding(request.query, task_type="RETRIEVAL_QUERY")
+            if db.bind is not None and db.bind.dialect.name == "postgresql":
+                await db.close()
+            query_vector = await EmbeddingService.get_embedding(
+                request.query,
+                task_type="RETRIEVAL_QUERY",
             )
-            sparse_task = asyncio.create_task(
-                cls._sparse_search(db, tenant_id, request, allowed_department_ids)
-            )
-            gathered = await asyncio.gather(embedding_task, sparse_task, return_exceptions=True)
-            for outcome in gathered:
-                if isinstance(outcome, BaseException):
-                    raise outcome
-            query_vector = gathered[0]
-            sparse_chunk_results = gathered[1]
-        else:
-            # Caller đã có vector (dùng chung cho attachment); chỉ cần chạy FTS.
-            sparse_chunk_results = await cls._sparse_search(
-                db, tenant_id, request, allowed_department_ids
-            )
+        sparse_chunk_results = await cls._sparse_search(
+            db, tenant_id, request, allowed_department_ids
+        )
 
         # 2. DENSE SEARCH (FAISS mmap/IVF-PQ) + ánh xạ faiss_id -> child_chunk_id.
         # Mở rộng tập ứng viên khi có lọc phòng ban để tránh rớt kết quả trước khi cắt top_k.

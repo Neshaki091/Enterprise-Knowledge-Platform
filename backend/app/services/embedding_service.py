@@ -144,11 +144,13 @@ class EmbeddingService:
             payload = {"model": settings.EMBEDDING_MODEL, "input": batch_texts}
 
         last_exc: Optional[Exception] = None
+        last_status: Optional[int] = None
         for attempt in range(4):
             try:
                 async with acquire_http_client(transport=transport) as http_client:
                     resp = await http_client.post(endpoint, headers=headers, json=payload, timeout=30.0)
                     if resp.status_code in (429, 502, 503, 504):
+                        last_status = resp.status_code
                         quota_manager.record_upstream_call("embedding", status_code=resp.status_code, error_summary=resp.text[:120])
                         if attempt < 3:
                             await asyncio.sleep(0.5 * (2 ** attempt))
@@ -170,11 +172,19 @@ class EmbeddingService:
             except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError, KeyError, IndexError) as exc:
                 last_exc = exc
                 status_val = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if status_val is not None:
+                    last_status = status_val
                 quota_manager.record_upstream_call("embedding", status_code=status_val, error_summary=str(exc))
                 if attempt < 3:
                     await asyncio.sleep(0.5 * (2 ** attempt))
 
-        logger.error("Lỗi gọi Embedding API sau 4 lần thử: %s", last_exc)
+        logger.error("Lỗi gọi Embedding API sau 4 lần thử (status=%s): %s", last_status, last_exc)
+        if last_status == 429:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Embedding Inference API đang giới hạn tốc độ, vui lòng thử lại sau.",
+                headers={"Retry-After": "5"},
+            )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Không thể kết nối tới Embedding Inference API.",
