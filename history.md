@@ -5,6 +5,60 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 2.6.4 — 2026-12-01
+
+**Trạng thái:** đã code + 80 test backend PASS + 59/59 endpoint test PASS (`078a335`); **chờ build/push/deploy**.
+
+### Chống nghẽn DB pool & backpressure 429 dưới tải saturation (40–60 VU)
+
+- **Nguyên nhân phát hiện khi chạy `k6/saturation.js` lên VPS:** Ở mức `42–60` VU đồng thời, `/api/v1/search/hybrid` chưa có giới hạn concurrency nên toàn bộ 15 connection trong `QueuePool` (`pool_size=10, max_overflow=5`) bị giữ `IDLE IN TRANSACTION` trong lúc đợi Google Embedding API (`Retry`/backoff), khiến cả `/search/hybrid` (36 lỗi `5xx`) và `/auth/login` (`HTTP 500`) bị timeout `QueuePool`. Ngoài ra, khi Embedding API trả `429` sau retry, backend trước đây nâng cấp thành `502 Bad Gateway`.
+- **Thay đổi kỹ thuật:**
+  - `backend/app/api/v1/endpoints/search.py`: thêm gate `_MAX_INFLIGHT_SEARCHES = 8` cho worker duy nhất; vượt quá 8 truy vấn tìm kiếm đồng thời sẽ từ chối nhanh bằng **`HTTP 429 Too Many Requests`** (`Retry-After: 2`) thay vì xếp hàng gây cạn DB pool.
+  - `backend/app/services/search_service.py`: trả kết nối PostgreSQL về pool (`await db.close()`) **trước** khi gọi `EmbeddingService.get_embedding(...)`, không giữ transaction DB qua network I/O.
+  - `backend/app/services/embedding_service.py`: ghi nhận `last_status` và truyền tiếp **`HTTP 429`** (`Retry-After: 5`) khi upstream Embedding bị rate-limit sau 4 lần thử thay vì trả `502`.
+  - `backend/app/core/database.py`: điều chỉnh `pool_size=12`, `max_overflow=6`, `pool_timeout=15` (tối đa 18 connection, vẫn an toàn dưới `postgres max_connections=20`).
+
+---
+
+## 2.6.3 — 2026-11-28
+
+**Trạng thái:** đã push (`d6e0d75`, kèm loạt cập nhật CI/Actions đến `95ae3fb`); đã deploy & chạy thực tế qua GitHub Actions.
+
+### Sửa timeout MCP Supabase Cloud & hoàn thiện tự động hóa Phase 3 / Load Test
+
+- **Nâng timeout truy vấn DB ngoài (`ExternalDBService.QUERY_TIMEOUT_SEC`):** Tăng từ `5.0s` lên **`15.0s`** (`backend/app/services/external_db_service.py`) vì kết nối lạnh TLS + `asyncpg` từ GCP `e2-micro` sang Supabase Cloud mất thực tế `5.5–8s`, dẫn đến lỗi `Truy vấn DB ngoài vượt quá giới hạn 5.0s` ở bản trước.
+- **Workflow & Tooling Phase 3 / k6 (`phase3-ux-sim.yml`, `load-tests.yml`):**
+  - `phase3_ux_sim/requirements.txt`: bổ sung `sqlalchemy[asyncio]` và `greenlet` cho runner GitHub Actions; ưu tiên `GOOGLE_API_KEY_EVAL` tránh trùng key CI/CD; mặc định trỏ VPS production và bảng dự án cũ cho kiểm thử MCP.
+  - Bật lịch tự động `phase3-ux-sim.yml` lúc **09:00, 11:00, 13:00, 15:00 (UTC+7), Thứ 2–Thứ 6** và `load-tests.yml` ngày **15 & 30 hằng tháng** (`saturation + spike + ingest`), giới hạn tự động trong cửa sổ **`2026-11-30` → `2027-01-30`**.
+  - `load_tests/k6/common.js`: tự động refresh JWT trong `authHeaders` trước khi hết hạn 15 phút để tránh `401` khi soak chạy 25–30 phút.
+  - `load_tests/seed_test_data.py` & `idor_probe.py`: thêm cờ `--from-supabase` tái sử dụng trực tiếp user từ bảng `ux_sim_users` nhưng vẫn giữ đủ schema `config.json` (`tenants.b.id`, `marker`, `file_name`), đồng thời ghi kết quả k6 có timestamp UTC / UTC+7 ra `$GITHUB_STEP_SUMMARY`.
+
+---
+
+## 2.6.2 — 2026-11-28
+
+**Trạng thái:** đã push (`6720396`); thay thế tag `2.6.1` không migrate được.
+
+### Sửa độ dài Revision ID Alembic (`VARCHAR(32)`)
+
+- **Lỗi ở `2.6.1`:** PostgreSQL bảng `alembic_version.version_num` có kiểu `character varying(32)`, trong khi revision `0012_enable_rls_external_db_connectors` dài 38 ký tự nên container backend `2.6.1` bị lỗi khi migrate và script deploy tự rollback an toàn về `2.6.0`.
+- **Khắc phục:** Đổi `revision` trong `backend/alembic/versions/0012_enable_rls_external_db_connectors.py` thành **`0012_rls_external_db`** (20 ký tự ≤ 32).
+
+---
+
+## 2.6.1 — 2026-11-28
+
+**Trạng thái:** đã push (`0535480`); deploy thực tế gặp lỗi độ dài `version_num` và tự rollback về `2.6.0` trước khi vá ở `2.6.2`.
+
+### Hardening RLS, Timeout DB ngoài & Giải phóng Connection SSE
+
+- **Bật RLS cho `external_db_connectors`:** Tạo migration `0012` bật `ENABLE` + `FORCE ROW LEVEL SECURITY` và policy `tenant_isolation_policy` (đồng bộ với `chat_turns` và `chat_attachments`).
+- **Bảo vệ worker khi gọi DB ngoài qua MCP:** Bọc `asyncio.wait_for(..., timeout=cls.QUERY_TIMEOUT_SEC)` trong `ExternalDBService.execute_readonly_query`, trả HTTP `504` nếu DB đối tác treo.
+- **Giải phóng connection trong SSE Dashboard:** Gọi `await db.close()` sau mỗi tick trong `DashboardService.stream_realtime_analytics` để không giữ connection DB suốt vòng lặp SSE.
+- **Triển khai & UX Sim:** Nâng cấp `phase3_ux_sim` xoay vòng 2 model Flash-Lite (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`), hành vi ngẫu nhiên và giới hạn `≤ 20` LLM query/run; cập nhật `deploy/registry/deploy_vps.sh`.
+
+---
+
 ## 2.6.0 — 2026-11-28
 
 **Trạng thái:** đã code + 80 test backend PASS + frontend build PASS;
