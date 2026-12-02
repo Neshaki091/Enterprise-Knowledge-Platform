@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EKP v2.6.4 — Bộ Ôn Thi Phỏng Vấn, MCP/SKILL, CI/CD &amp; Đọc Code</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>EKP v2.6.4 — Bộ Ôn Phỏng Vấn Toàn Diện (Waterbase &bull; ARQ-RAG &bull; EKP)</h1>
+        <p>Tách bạch 3 dự án trên CV &bull; Giải mã <strong>MCP, AI Agent SKILL, CI/CD</strong> dễ hiểu &bull; Đọc Code thực tế &bull; Luyện Trắc nghiệm &amp; Tự luận</p>
+      </div>
+      <div class="header-actions">
+        <span class="pill-stat" id="globalReadiness">Sẵn sàng: 0%</span>
+        <button class="btn" id="themeToggle" type="button">Giao diện Tối</button>
+      </div>
+    </div>
+    <nav class="nav-tabs" aria-label="Điều hướng chính">
+      <button class="tab-btn active" data-tab="tab-diff" type="button">1. So Sánh 3 Dự Án &amp; Sơ Đồ</button>
+      <button class="tab-btn" data-tab="tab-foundations" type="button">2. MCP, SKILL, CI/CD &amp; Đọc Code</button>
+      <button class="tab-btn" data-tab="tab-mcq" type="button">3. Trắc Nghiệm (30 Câu)</button>
+      <button class="tab-btn" data-tab="tab-essay" type="button">4. Tự Luận Phỏng Vấn (12 Câu)</button>
+      <button class="tab-btn" data-tab="tab-stats" type="button">5. Thống Kê &amp; Chiến Thuật</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: SO SANH 3 DU AN & SO DO -->
+    <section id="tab-diff" class="tab-panel active">
+      <div class="hero-card">
+        <h2>Trục Tiến hóa Kiến trúc: Waterbase (2024–2025) &amp; ARQ-RAG (2026) &rarr; EKP v2.6.4</h2>
+        <p>
+          Nhà tuyển dụng nhìn CV sẽ hỏi ngay: <em>&ldquo;Em đã làm Waterbase (multi-tenant) và ARQ-RAG (vector retrieval) rồi, vậy EKP giải quyết bài toán gì khác biệt?&rdquo;</em>.
+          Câu trả lời cốt lõi: <strong>EKP kế thừa bài học vận hành/bảo mật từ Waterbase</strong> (gộp 7 microservices &amp; RabbitMQ/Redis &gt;3 GB RAM xuống còn Modular Monolith 700 MB cap cho 1.0 GB RAM VPS; vá Path Traversal/Rate Limit bằng Zero Raw Storage &amp; Postgres <code>FORCE RLS</code> + role <code>saas_app NOBYPASSRLS</code>)
+          và <strong>đưa triết lý <code>mmap</code> của ARQ-RAG thành một SaaS RAG End-to-End có Hybrid GIN, Context Filter, SSE, BYTEA Attachments &amp; MCP Zero-Knowledge</strong>.
+        </p>
+      </div>
+
+      <div class="card" style="overflow-x:auto; margin-bottom:1.15rem;">
+        <h3 style="margin-top:0; color:var(--primary);">Ma trận So sánh Trực diện 3 Dự án trên CV</h3>
+        <div id="matrixWrap"></div>
+      </div>
+
+      <div id="diffGrid" class="grid-2"></div>
+
+      <div class="card" style="margin-top: 1.4rem;">
+        <h2 style="margin-top:0; color: var(--primary);">Thư viện 11 Sơ đồ Kỹ thuật (Bấm để phóng to)</h2>
+        <p style="color:var(--muted); margin-top:0;">Nguồn ảnh độ phân giải cao từ <code>document_report/figures/png/</code> — đọc theo thứ tự từ Kiến trúc &rarr; ERD &rarr; RAG &rarr; Sequence.</p>
+        <div id="diagramGrid" class="diagram-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MCP, SKILL, CI/CD & DOC CODE -->
+    <section id="tab-foundations" class="tab-panel">
+      <div class="hero-card">
+        <h2>Giải Mã Nền Tảng Ứng Tuyển: MCP, AI Agent SKILL, CI/CD &amp; Đọc Code 3 Dự Án</h2>
+        <p>
+          Mục này giải thích từ gốc bằng hình ảnh ẩn dụ đời thường ("USB-C cho AI" vs "Sổ tay Quy trình SOP"), kèm đúng đoạn code thật từ
+          <code>SaaS_Chatbot_platform</code>, <code>ARQ-RAG-turboquant-main</code> và <code>waterbase-project</code> để bạn trả lời trôi chảy mọi câu hỏi nền tảng khi phỏng vấn.
+        </p>
+      </div>
+      <div class="toolbar">
+        <div class="btn-group" id="foundFilters"></div>
+      </div>
+      <div id="foundContent"></div>
+    </section>
+
+    <!-- TAB 3: TRAC NGHIEM -->
+    <section id="tab-mcq" class="tab-panel">
+      <div class="toolbar">
+        <div class="btn-group" id="mcqFilters"></div>
+        <div class="btn-group">
+          <button class="btn" id="btnExamMode" type="button">Thi thử 12 câu ngẫu nhiên</button>
+          <button class="btn" id="btnRetryWrong" type="button">Ôn lại câu sai</button>
+          <button class="btn btn-primary" id="btnSubmitMcq" type="button">Nộp bài &amp; Chấm điểm</button>
+          <button class="btn" id="btnResetMcq" type="button">Làm lại từ đầu</button>
+        </div>
+      </div>
+
+      <div id="mcqResultBanner" class="result-banner" style="display:none;"></div>
+      <div id="mcqList"></div>
+    </section>
+
+    <!-- TAB 4: TU LUAN PHONG VAN -->
+    <section id="tab-essay" class="tab-panel">
+      <div class="hero-card">
+        <h2>Tự luận &amp; Phản biện Giả lập Hội đồng / Tech Lead</h2>
+        <p>
+          Gõ câu trả lời của chính bạn bằng lời văn nói khi đi phỏng vấn (45–60 giây/câu), sau đó bấm
+          <strong>Nộp &amp; Chấm Rubric</strong>. Hệ thống quét tự động các luận điểm kỹ thuật cốt lõi bạn đã chạm tới hay còn sót,
+          hiển thị bài mẫu chuẩn 6–12 tháng kinh nghiệm và câu hỏi vặn tiếp theo của nhà tuyển dụng.
+        </p>
+      </div>
+      <div class="toolbar">
+        <span id="essaySummaryText" class="pill-stat">Đã chấm: 0 / 12 câu</span>
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btnSubmitAllEssays" type="button">Chấm tất cả các câu đã viết</button>
+          <button class="btn" id="btnRevealAllEssays" type="button">Mở toàn bộ bài mẫu để ôn nhanh</button>
+        </div>
+      </div>
+      <div id="essayList"></div>
+    </section>
+
+    <!-- TAB 5: THONG KE -->
+    <section id="tab-stats" class="tab-panel">
+      <div id="statsContent"></div>
+    </section>
+  </main>
+
+  <div id="imgModal" class="modal" role="dialog" aria-modal="true">
+    <div class="modal-content">
+      <img id="modalImg" src="" alt="Diagram Preview" />
+      <div class="modal-foot">
+        <span id="modalCaption"></span>
+        <button class="btn btn-primary" id="modalClose" type="button">Đóng (ESC)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
