@@ -36,8 +36,8 @@ on:
         required: false
         default: "gemini-3.1-flash-lite,gemini-3.5-flash-lite"
   schedule:
-    # 09:00, 11:00, 13:00, 15:00 UTC+7 (02:00, 04:00, 06:00, 08:00 UTC) thứ 2 đến thứ 6 (từ 30/11/2026 đến 30/01/2027)
-    - cron: "0 2,4,6,8 * * 1-5"
+    # 09:17, 11:17, 13:17, 15:17 UTC+7 (02:17, 04:17, 06:17, 08:17 UTC) thứ 2 đến thứ 6 (từ 30/11/2026 đến 30/01/2027)
+    - cron: "17 2,4,6,8 * * 1-5"
 
 jobs:
   ux-simulation:
@@ -65,12 +65,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Python 3.12
+        if: steps.window.outputs.active == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
 
       - name: Install Dependencies
+        if: steps.window.outputs.active == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install -r phase3_ux_sim/requirements.txt
