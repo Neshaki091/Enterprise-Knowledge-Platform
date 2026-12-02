@@ -105,3 +105,7 @@ load_tests/fixtures/generated/
 load_tests/reports/*.json
 load_tests/reports/*.csv
 !load_tests/reports/.gitkeep
+load_tests/dataset/
+
+# Tài liệu báo cáo LaTeX, figures & cache chấm RAGAS cục bộ
+document_report/
