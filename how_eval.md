@@ -367,7 +367,20 @@ python load_tests/ingest_stress.py --base-url http://localhost:8000 --mode dupli
 
 :: RAGAS export (VPS)
 docker exec saas_fastapi_backend python /app/scripts/export_ragas_dataset.py --month 2026-11 --limit 100 --output /tmp/ragas_2026-11.jsonl.gz
+
+:: Agent Tool Calling + Agent RAGAS + Token Savings (4 trụ cột - Tầng 1 Local / Tầng 2 VPS)
+.venv\Scripts\python.exe scripts/eval_agent_benchmark.py --target-url asgi://local --mode mock
+.venv\Scripts\python.exe scripts/eval_agent_benchmark.py --target-url asgi://local --mode real
+.venv\Scripts\python.exe scripts/eval_agent_benchmark.py --target-url https://<staging-host> --mode real --tier vps-smoke --email <user> --password <pass>
 ```
+
+---
+
+## 9. Đánh giá 4 Trụ cột `v2.7.0`: Token Savings, VU Capacity, Agent RAGAS & Tool Calling
+
+Khi đánh giá phiên bản hợp nhất Chat (`fast` vs `high`) và Agent Loop (`MCP Links`):
+1. **Tầng 1 (Local `asgi://local` với `mode=real`):** Chạy toàn bộ bộ benchmark trong `scripts/eval_agent_benchmark.py` để đo tỷ lệ nén token (RAG `Fast` + Observation từ MCP ngoài), *Tool Selection Accuracy*, *Schema 6-Field Validity*, *Prompt Injection / SSRF Guard*, và RAGAS cho cả `Fast` lẫn `High` Agent trace mà không tốn egress VPS.
+2. **Tầng 2 (VPS Smoke `--tier vps-smoke`):** Sau khi deploy lên VPS PostgreSQL 16, chạy lại 1 lượt smoke nhỏ trỏ thẳng `--target-url https://<vps>` để kiểm chứng nhánh `AsyncSessionLocal()` + `FORCE RLS`, Sparse `GIN 'simple'`, DNS/TLS mạng thật dưới timeout `15s` và concurrency `_MAX_INFLIGHT_AGENTS = 4`.
 
 Tài liệu liên quan: `load_tests/README.md`, `phase3_ux_sim/README.md`,
 `scripts/README_ragas_export.md`, `task/sprint-9-synthetic-business-hours-load.md`, `task/sprint-11-agent-loop-mcp-client.md`.

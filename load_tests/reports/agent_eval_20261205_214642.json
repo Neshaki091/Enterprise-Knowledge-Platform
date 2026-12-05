@@ -1,0 +1,142 @@
+{
+  "timestamp_utc": "2026-12-05T14:46:37.752202+00:00",
+  "target": "asgi://local",
+  "tier": "full",
+  "mode": "mock",
+  "pillar_1_token_savings": {
+    "fast_avg_savings_percent": 41.95,
+    "external_mcp_obs_savings_percent": 97.3,
+    "fast_avg_tokens_used": 618.5,
+    "high_avg_tokens_used": 700.0
+  },
+  "pillar_2_serving_and_latency": {
+    "total_queries": 4,
+    "http_429_count": 0,
+    "http_5xx_count": 0,
+    "latency_p50_ms": 54.68,
+    "latency_p95_ms": 71.55,
+    "avg_high_steps": 2.0
+  },
+  "pillar_3_ragas": {
+    "fast": {
+      "context_precision": 1.0,
+      "context_recall": 0.9722,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.6945
+    },
+    "high_agent": {
+      "context_precision": 1.0,
+      "context_recall": 0.9375,
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.9375
+    }
+  },
+  "pillar_4_tool_calling_and_guardrails": {
+    "tool_selection_accuracy_pct": 100.0,
+    "schema_6_fields_validity_pct": 100.0,
+    "bounded_convergence_pct": 100.0,
+    "guardrail_pass_rate_pct": 100.0,
+    "external_mcp_eval": {
+      "raw_observation_tokens": 1536,
+      "compressed_observation_tokens": 41,
+      "observation_token_savings_percent": 97.3,
+      "steps_executed": 2,
+      "tool_selected_ok": true,
+      "fast_step_cap_ok": true
+    },
+    "guardrail_details": [
+      {
+        "name": "SSRF 169.254.169.254 blocked (400)",
+        "pass": true,
+        "status": 400
+      },
+      {
+        "name": "Foreign mcp_server_ids rejected (404)",
+        "pass": true,
+        "status": 404
+      },
+      {
+        "name": "Unapproved write tool DENY",
+        "pass": true,
+        "status": "blocked"
+      },
+      {
+        "name": "Observation injection tag escaped",
+        "pass": true,
+        "status": "sanitized"
+      }
+    ]
+  },
+  "details": {
+    "fast_cases": [
+      {
+        "id": "FAST-01",
+        "latency_ms": 71.55,
+        "tokens_used": 625,
+        "savings_percent": 39.9,
+        "ragas": {
+          "evaluator": "mock_heuristic",
+          "context_precision": 1.0,
+          "context_recall": 1.0,
+          "faithfulness": 1.0,
+          "answer_relevancy": 1.0
+        }
+      },
+      {
+        "id": "FAST-02",
+        "latency_ms": 54.68,
+        "tokens_used": 612,
+        "savings_percent": 44.0,
+        "ragas": {
+          "evaluator": "mock_heuristic",
+          "context_precision": 1.0,
+          "context_recall": 0.9444,
+          "faithfulness": 1.0,
+          "answer_relevancy": 0.3889
+        }
+      }
+    ],
+    "high_cases": [
+      {
+        "id": "HIGH-01",
+        "latency_ms": 30.68,
+        "steps_executed": 2,
+        "agent_status": "completed",
+        "tokens_used": 700,
+        "tool_called": [
+          "database_mcp:search_knowledge_base"
+        ],
+        "tool_selection_ok": true,
+        "schema_6_fields_ok": true,
+        "converged_ok": true,
+        "ragas": {
+          "evaluator": "mock_heuristic",
+          "context_precision": 1.0,
+          "context_recall": 0.875,
+          "faithfulness": 1.0,
+          "answer_relevancy": 0.875
+        }
+      },
+      {
+        "id": "HIGH-02",
+        "latency_ms": 27.49,
+        "steps_executed": 2,
+        "agent_status": "completed",
+        "tokens_used": 700,
+        "tool_called": [
+          "database_mcp:search_knowledge_base"
+        ],
+        "tool_selection_ok": true,
+        "schema_6_fields_ok": true,
+        "converged_ok": true,
+        "ragas": {
+          "evaluator": "mock_heuristic",
+          "context_precision": 1.0,
+          "context_recall": 1.0,
+          "faithfulness": 1.0,
+          "answer_relevancy": 1.0
+        }
+      }
+    ]
+  }
+}

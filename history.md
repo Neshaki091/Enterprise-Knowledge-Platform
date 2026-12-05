@@ -34,6 +34,7 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
   - **Đồng bộ `load_tests/` & `phase3_ux_sim/`:**
     - `load_tests/`: `k6/common.js` hỗ trợ `CHAT_EFFORT` (`fast` | `high` | `mixed`), `sse_probe.py` hỗ trợ `--effort`, `idor_probe.py` kiểm tra thêm chặn SSRF (`/api/v1/agent/probe-url`) và `mcp_server_ids` chéo tenant (`404`).
     - `phase3_ux_sim/`: `llm_persona.py` & `agent_simulator.py` sinh và parse cả SSE RAG chuẩn (`fast`) lẫn Agent Loop (`high`: `agent_step`, `tool_result`, `done`), còn `mcp_test.py` kiểm thử thêm SSRF Guard & Agent Loop 6 trường.
+  - **Bộ Benchmark 4 Trụ cột (`scripts/eval_agent_benchmark.py` & `how_eval.md`):** Chấm tự động **Token Savings %** (`Fast` RAG + nén observation MCP), **Latency / Steps Budget**, **RAGAS** (cho cả `Fast` RAG lẫn `High` Agent `trace`), và **Tool Calling + Guardrail Pass Rate** trên cả **Tầng 1 Local (`asgi://local`)** lẫn **Tầng 2 VPS Smoke (`--tier vps-smoke`)**.
   - `backend/tests/test_agent_loop_mcp.py`: bộ test kiểm tra 6 trường mỗi bước, gắn link MCP tùy ý, CRUD `external_mcp_servers`, Async SSRF Guard, GitHub Path Injection Guard, single-use `write_approval_token`, Prompt Injection, Bounded Loop, `QuotaManager` và disconnect cancellation.
   - Tài liệu kiến trúc đồng bộ phiên bản `2.2`: `AGENTS.md`, `SR.md`, `ANON.md`, `README.md`, `task/ROADMAP.md`, `task/sprint-11-agent-loop-mcp-client.md`.
 
