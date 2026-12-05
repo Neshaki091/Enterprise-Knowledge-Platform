@@ -5,6 +5,22 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 2.7.1 — 2026-12-05
+
+**Trạng thái:** đã code + pytest verification (nâng từ `2.7.0` lên `2.7.1`).
+
+### Tự động nhận diện link GitHub Repository (`https://github.com/owner/repo`)
+
+- **Vấn đề ở `2.7.0`:** Khi người dùng dán thẳng URL web của repository GitHub (`https://github.com/owner/repo`) vào ô **Link MCP**, `MCPClient` vẫn gửi JSON-RPC 2.0 `POST initialize` / `tools/list` tới trang HTML của GitHub và báo lỗi kết nối.
+- **Khắc phục kỹ thuật:**
+  - `backend/app/agent/mcp_client.py`: thêm `parse_github_repo_url()` nhận diện URL `https://github.com/<owner>/<repo>` (hỗ trợ `.git` / nhánh con) kèm chặn traversal/`query`/`fragment` và đường dẫn hệ thống (`/settings`, `/orgs`...); tự động định tuyến cả `probe_remote_server()`, `list_all_tools()` lẫn `call_tool()` qua **Read-Only GitHub REST Adapter**; bổ sung fallback `GET /repos/{owner}/{repo}/git/trees/HEAD?recursive=1` cho `github_search_code` để đọc trực tiếp repository **Public** mà không cần PAT; bỏ ép `ref=main` mặc định trong `github_get_file` để hỗ trợ cả repo nhánh `master`.
+  - `backend/app/services/external_mcp_service.py`: kiểm tra `parse_github_repo_url()` trước khi lưu link GitHub vào `external_mcp_servers`.
+  - `backend/app/agent/orchestrator.py`: tự điền `default_repo` khi gọi tool của GitHub repo link đã gắn.
+  - `frontend/src/pages/McpConnectorsPage.tsx` & `ChatPage.tsx`: cập nhật mô tả và placeholder hỗ trợ dán trực tiếp link repo GitHub hoặc URL MCP Server.
+  - `backend/tests/test_agent_loop_mcp.py`: thêm test `test_pasting_github_repo_url_routes_to_readonly_rest_adapter`.
+
+---
+
 ## 2.7.0 — 2026-12-05
 
 **Trạng thái:** đã code + pytest verification (thêm AI Agent Loop & MCP Client, nâng từ `2.6.4` lên `2.7.0`).

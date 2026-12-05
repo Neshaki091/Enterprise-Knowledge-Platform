@@ -164,7 +164,9 @@ class AgentOrchestrator:
                 if name and name != "mcp_server_unavailable" and t.get("read_only", True):
                     seen_external_servers.add(srv)
                     args: Dict[str, Any] = {"query": request.query}
-                    if srv == "github_mcp" and request.github_repo:
+                    if t.get("default_repo"):
+                        args["repo"] = t["default_repo"]
+                    elif srv == "github_mcp" and request.github_repo:
                         args["repo"] = request.github_repo
                     calls.append({"server": srv, "name": name, "arguments": args})
 

@@ -21,6 +21,7 @@ from app.agent.mcp_client import (
     MCPClient,
     _validate_github_path,
     _validate_github_repo,
+    parse_github_repo_url,
     validate_external_mcp_url,
     wrap_untrusted_observation,
 )
@@ -424,3 +425,73 @@ async def test_unified_chat_stream_fast_vs_high(client: AsyncClient):
     assert r_high.status_code == 200
     assert "event: agent_step" in r_high.text
     assert "event: done" in r_high.text
+
+
+@pytest.mark.asyncio
+async def test_pasting_github_repo_url_routes_to_readonly_rest_adapter(db_session):
+    """Chỉ cần dán thẳng link https://github.com/owner/repo (không cần PAT nếu public) là probe và Agent chạy được."""
+    from fastapi import HTTPException
+
+    assert parse_github_repo_url("https://github.com/Neshaki091/Enterprise-Knowledge-Platform") == "Neshaki091/Enterprise-Knowledge-Platform"
+    assert parse_github_repo_url("https://github.com/org/app.git") == "org/app"
+    assert parse_github_repo_url("https://api.githubcopilot.com/mcp/") is None
+
+    for bad_gh in (
+        "https://github.com/settings/tokens",
+        "https://github.com/owner/repo/../../secret",
+        "https://github.com/only-owner",
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            parse_github_repo_url(bad_gh)
+        assert exc_info.value.status_code == 400
+
+    async def mock_github_api_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "https://api.github.com/repos/Neshaki091/Enterprise-Knowledge-Platform":
+            return httpx.Response(200, json={"full_name": "Neshaki091/Enterprise-Knowledge-Platform", "default_branch": "main"})
+        if url.startswith("https://api.github.com/repos/Neshaki091/Enterprise-Knowledge-Platform/git/trees/HEAD"):
+            return httpx.Response(
+                200,
+                json={
+                    "tree": [
+                        {"type": "blob", "path": "README.md"},
+                        {"type": "blob", "path": "backend/app/agent/mcp_client.py"},
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    transport = httpx.MockTransport(mock_github_api_handler)
+    probe_res = await MCPClient.probe_remote_server(
+        "https://github.com/Neshaki091/Enterprise-Knowledge-Platform",
+        auth_token=None,
+        transport=transport,
+    )
+    assert probe_res["reachable"] is True
+    assert probe_res["tools_count"] == 3
+    assert "github-rest-v3" in str(probe_res["protocol_version"])
+
+    ctx = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        email="gh_repo_link@example.com",
+        role="EMPLOYEE",
+        department_id=None,
+        is_superuser=False,
+    )
+    req = AgentQueryRequest(
+        query="Kiểm tra file mcp_client trong repo",
+        mode="mock",
+        effort="fast",
+        mcp_servers=[
+            AdHocMCPServerLink(
+                name="gh-ekp",
+                url="https://github.com/Neshaki091/Enterprise-Knowledge-Platform",
+                auth_token=None,
+            )
+        ],
+    )
+    res = await AgentOrchestrator.run(request=req, db=db_session, context=ctx, mcp_transport=transport)
+    assert res.status == "completed"
+    assert res.steps_executed == 2
+    assert "backend/app/agent/mcp_client.py" in res.answer

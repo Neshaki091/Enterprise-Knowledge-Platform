@@ -697,7 +697,7 @@ export function McpConnectorsPage() {
                   <Link2 className="h-4 w-4 text-indigo-500" /> Gắn Link MCP Server Ngoài
                 </CardTitle>
                 <CardDescription>
-                  Dán đường dẫn HTTP/HTTPS của bất kỳ MCP Server nào (GitHub MCP, Notion, Jira, API nội bộ...).
+                  Dán thẳng link repo GitHub (<code>https://github.com/owner/repo</code> — public không cần token, private thêm PAT) hoặc đường dẫn HTTP/HTTPS của bất kỳ MCP Server nào (GitHub MCP, Notion, Jira...).
                   Hệ thống tự chặn IP nội bộ (SSRF Guard) và mã hóa Bearer Token bằng AES-256-GCM.
                 </CardDescription>
               </CardHeader>
@@ -712,22 +712,22 @@ export function McpConnectorsPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ext-mcp-url">Đường dẫn (MCP Server Link)</Label>
+                  <Label htmlFor="ext-mcp-url">Đường dẫn (GitHub Repo URL hoặc MCP Server Link)</Label>
                   <Input
                     id="ext-mcp-url"
                     type="url"
-                    placeholder="https://mcp.company.com/mcp"
+                    placeholder="https://github.com/owner/repo hoặc https://mcp.company.com/mcp"
                     value={extMcpUrl}
                     onChange={(e) => setExtMcpUrl(e.target.value)}
                     className="font-mono text-xs"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ext-mcp-token">Bearer Token / PAT (tuỳ chọn)</Label>
+                  <Label htmlFor="ext-mcp-token">Bearer Token / GitHub PAT (tuỳ chọn)</Label>
                   <Input
                     id="ext-mcp-token"
                     type="password"
-                    placeholder="ghp_... hoặc để trống nếu public"
+                    placeholder="ghp_... (để trống nếu là repo GitHub public)"
                     value={extMcpToken}
                     onChange={(e) => setExtMcpToken(e.target.value)}
                   />
