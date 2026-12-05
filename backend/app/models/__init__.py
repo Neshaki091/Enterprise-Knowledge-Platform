@@ -11,6 +11,7 @@ from app.models.chat_history import ChatTurn
 from app.models.chat_attachment import ChatAttachment, ChatAttachmentChunk
 from app.models.telemetry import TelemetryLog
 from app.models.external_db import ExternalDBConnector
+from app.models.external_mcp_server import ExternalMCPServer
 
 __all__ = [
     "Base",
@@ -30,4 +31,5 @@ __all__ = [
     "ChatAttachmentChunk",
     "TelemetryLog",
     "ExternalDBConnector",
+    "ExternalMCPServer",
 ]

@@ -91,6 +91,7 @@ Các biến môi trường:
 | `VUS` | `3` | Số nhân viên đồng thời |
 | `DURATION` | `30m` | Thời lượng bài chạy |
 | `CHAT_MODE` | `mock` | `mock`, `retrieval_only`, `hybrid`, `real` |
+| `CHAT_EFFORT` | `fast` | `fast` (1 bước RAG), `high` (Agent `<= 5` vòng), hoặc `mixed` (85% fast / 15% high) |
 | `CHAT_STREAM` | `false` | `true` để gọi `/chat/stream` thay vì `/chat/query` |
 
 Chỉ dùng `CHAT_MODE=hybrid/real` khi đã có quota và xác nhận rõ ràng. Trong soak,

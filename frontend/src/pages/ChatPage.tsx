@@ -6,11 +6,14 @@ import {
 } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
+  Bot,
   CircleStop,
   FileText,
   Layers,
+  Link2,
   MessageSquareText,
   Paperclip,
+  Plus,
   RefreshCw,
   Send,
   Sparkles,
@@ -22,18 +25,22 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/features/auth/auth-context";
-import { chatApi, departmentApi, systemApi } from "@/lib/api";
+import { agentApi, chatApi, departmentApi, systemApi } from "@/lib/api";
 import { ApiError, describeApiError, streamChat } from "@/lib/api-client";
 import { formatNumber } from "@/lib/utils";
 import type {
+  AdHocMCPServerLink,
+  AgentLoopState,
   ChatAttachment,
   ChatCitation,
+  ChatEffort,
   ChatHistoryTurn,
   ChatMode,
   ChatStreamDone,
   CompressionStats,
   SearchResultItem,
 } from "@/lib/types";
+import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/feedback/alert";
 import { EmptyState } from "@/components/feedback/empty-state";
@@ -59,6 +66,7 @@ interface ConversationEntry {
   mode?: ChatMode;
   chunks?: SearchResultItem[];
   citations?: ChatCitation[];
+  agentSteps?: AgentLoopState[];
   compression?: CompressionStats;
   done?: ChatStreamDone;
   status?: EntryStatus;
@@ -268,12 +276,26 @@ export function ChatPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
 
+  // Độ sâu tra cứu hợp nhất: 'fast' (ít vòng lặp / 1 bước RAG) vs 'high' (Agent Loop nhiều vòng)
+  const [effort, setEffort] = useState<ChatEffort>("fast");
+  const [showMcpPanel, setShowMcpPanel] = useState(false);
+  const [adhocLinks, setAdhocLinks] = useState<AdHocMCPServerLink[]>([]);
+  const [selectedSavedServerIds, setSelectedSavedServerIds] = useState<string[]>([]);
+  const [linkName, setLinkName] = useState("github-mcp");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkToken, setLinkToken] = useState("");
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const tenantId = me?.tenant_id;
 
   const departmentsQuery = useQuery({ queryKey: ["departments"], queryFn: departmentApi.list });
+  const mcpServersQuery = useQuery({
+    queryKey: ["agent", "mcp-servers"],
+    queryFn: agentApi.listMcpServers,
+  });
+  const savedMcpServers = mcpServersQuery.data ?? [];
   const healthQuery = useQuery({
     queryKey: ["system", "health"],
     queryFn: systemApi.health,
@@ -489,6 +511,9 @@ export function ChatPage() {
           max_context_tokens: Number(contextTokens),
           department_id: departmentId || null,
           mode,
+          effort,
+          mcp_servers: adhocLinks,
+          mcp_server_ids: selectedSavedServerIds,
           session_id: activeSessionId,
         },
         {
@@ -497,6 +522,12 @@ export function ChatPage() {
           },
           onCitations: (citations) => {
             updateEntry(assistantId, (entry) => ({ ...entry, citations }));
+          },
+          onAgentStep: (stepState) => {
+            updateEntry(assistantId, (entry) => ({
+              ...entry,
+              agentSteps: [...(entry.agentSteps ?? []), stepState],
+            }));
           },
           onToken: (token) => {
             updateEntry(assistantId, (entry) => ({
@@ -513,6 +544,13 @@ export function ChatPage() {
               persistSession(done.session_id);
             }
             updateEntry(assistantId, (entry) => ({ ...entry, done, status: "done" }));
+          },
+          onAgentDone: (done) => {
+            updateEntry(assistantId, (entry) => ({
+              ...entry,
+              content: entry.content || done.answer,
+              status: "done",
+            }));
           },
           onError: (message) => {
             updateEntry(assistantId, (entry) => ({ ...entry, status: "error", error: message }));
@@ -719,8 +757,136 @@ export function ChatPage() {
               ))}
             </Select>
           </div>
-          <div className="flex items-center justify-start lg:justify-end">{providerBadge}</div>
+          <div className="flex flex-wrap items-center justify-start gap-2 lg:justify-end">
+            <div className="inline-flex rounded-md border bg-background p-0.5" role="group" aria-label="Độ sâu tra cứu">
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => setEffort("fast")}
+                title="Fast: chạy ít vòng lặp (1 bước RAG cho nội bộ = 1 RPM, hoặc <= 2 bước khi gắn link MCP)"
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  effort === "fast"
+                    ? "bg-indigo-600 text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Fast (Ít vòng)
+              </button>
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => setEffort("high")}
+                title="High: chạy nhiều vòng lặp Agent (<= 5 bước) suy luận sâu đa nguồn MCP"
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                  effort === "high"
+                    ? "bg-indigo-600 text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                High (Nhiều vòng)
+              </button>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={showMcpPanel || adhocLinks.length > 0 || selectedSavedServerIds.length > 0 ? "secondary" : "outline"}
+              disabled={isStreaming}
+              onClick={() => setShowMcpPanel((prev) => !prev)}
+              title="Gắn link MCP Server ngoài để AI Agent tra cứu thêm nguồn"
+            >
+              <Link2 className="h-3.5 w-3.5" /> Link MCP ({adhocLinks.length + selectedSavedServerIds.length})
+            </Button>
+            {providerBadge}
+          </div>
         </div>
+
+        {showMcpPanel ? (
+          <div className="space-y-2 border-b bg-indigo-50/40 px-4 py-2.5 text-xs dark:bg-indigo-950/20">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300">
+                <Link2 className="h-3.5 w-3.5" /> Gắn Link MCP Server cho phiên Agent:
+              </span>
+              {savedMcpServers.map((srv) => {
+                const selected = selectedSavedServerIds.includes(srv.id);
+                return (
+                  <button
+                    key={srv.id}
+                    type="button"
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                      selected
+                        ? "border-indigo-600 bg-indigo-600 text-white"
+                        : "bg-background text-foreground hover:bg-muted"
+                    }`}
+                    onClick={() =>
+                      setSelectedSavedServerIds((prev) =>
+                        selected ? prev.filter((id) => id !== srv.id) : [...prev, srv.id],
+                      )
+                    }
+                  >
+                    {srv.name}
+                  </button>
+                );
+              })}
+              {adhocLinks.map((lnk, idx) => (
+                <span
+                  key={`${lnk.name}-${idx}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
+                >
+                  {lnk.name} ({lnk.url})
+                  <button
+                    type="button"
+                    aria-label={`Gỡ ${lnk.name}`}
+                    onClick={() => setAdhocLinks((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-[130px_1fr_170px_auto]">
+              <Input
+                className="h-8 text-xs font-mono"
+                placeholder="tên-server"
+                value={linkName}
+                onChange={(e) => setLinkName(e.target.value)}
+              />
+              <Input
+                className="h-8 text-xs font-mono"
+                placeholder="Dán URL MCP Server (https://.../mcp)"
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+              />
+              <Input
+                className="h-8 text-xs"
+                type="password"
+                placeholder="Bearer Token (tuỳ chọn)"
+                value={linkToken}
+                onChange={(e) => setLinkToken(e.target.value)}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!linkName.trim() || !linkUrl.trim()}
+                onClick={() => {
+                  setAdhocLinks((prev) => [
+                    ...prev.filter((item) => item.name !== linkName.trim()),
+                    {
+                      name: linkName.trim(),
+                      url: linkUrl.trim(),
+                      auth_token: linkToken.trim() || null,
+                    },
+                  ]);
+                  setLinkUrl("");
+                  setLinkToken("");
+                  toast.success(`Đã gắn tạm link MCP "${linkName.trim()}"`);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" /> Gắn Link
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         <div
           ref={scrollRef}
@@ -765,6 +931,43 @@ export function ChatPage() {
                     <Sparkles className="h-4 w-4" />
                   </div>
                   <div className="min-w-0 flex-1 space-y-2">
+                    {entry.agentSteps && entry.agentSteps.length > 0 ? (
+                      <div className="overflow-hidden rounded-lg border border-indigo-200/70 bg-indigo-50/30 dark:border-indigo-900 dark:bg-indigo-950/20">
+                        <div className="flex items-center justify-between border-b px-3 py-2">
+                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                            <Bot className="h-3.5 w-3.5" />
+                            Vòng lặp AI Agent ({entry.agentSteps.length} sự kiện)
+                          </p>
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            {entry.agentSteps[entry.agentSteps.length - 1]?.status}
+                          </Badge>
+                        </div>
+                        <div className="max-h-56 space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
+                          {entry.agentSteps.map((st, idx) => (
+                            <details key={idx} className="rounded border bg-background/80 px-2.5 py-1.5">
+                              <summary className="cursor-pointer font-medium">
+                                Bước {st.step} [{st.status}] — {st.task} ({st.tool_list.length} tools)
+                              </summary>
+                              <div className="mt-1.5 space-y-1 font-mono text-[10px] text-muted-foreground">
+                                <div>
+                                  <strong>plan:</strong> {st.plan.join(" → ")}
+                                </div>
+                                <div>
+                                  <strong>tool_list:</strong>{" "}
+                                  {st.tool_list.map((t) => `${t.server ?? "mcp"}:${t.name}`).join(", ")}
+                                </div>
+                                {st.pretask_result ? (
+                                  <div className="whitespace-pre-wrap break-words rounded bg-muted/50 p-1.5">
+                                    <strong>pretask_result:</strong> {st.pretask_result.slice(0, 400)}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </details>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
                     {entry.chunks && entry.chunks.length > 0 ? (
                       <div className="overflow-hidden rounded-lg border bg-muted/20">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">

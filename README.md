@@ -20,7 +20,8 @@ EKP giúp nhân viên hỏi đáp tài liệu nội bộ bằng ngôn ngữ tự
 - **RAG streaming SSE** — trả citations trước, sau đó stream từng token; Nginx tắt `proxy_buffering` để TTFT thấp.
 - **Session memory 300 token** — chính lượt LLM trả về bản tóm tắt phiên trong cùng một call, bắt đầu từ câu hỏi đầu tiên; lượt sau đọc lại memory thay vì nhồi raw history.
 - **Tài liệu đính kèm riêng trong chat** — file chỉ thuộc owner + session, lưu chunk/embedding trong PostgreSQL với TTL, **không** ghi FAISS và không vào kho tri thức chung; đồng nghiệp/tenant khác không truy xuất được.
-- **MCP Server tự viết** — công cụ `search_knowledge_base`, `get_document_context` cho Claude Desktop, có kiểm tra tenant/ACL và bound `top_k`.
+- **MCP Server tự viết** — công cụ `search_knowledge_base`, `get_document_context`, `list_enterprise_db_connectors`, `query_enterprise_db` (Zero-Knowledge AES-GCM + SQL AST Guard), có kiểm tra tenant/ACL và bound `top_k`.
+- **AI Agent Loop (GitHub MCP & Database MCP)** — thiết kế ReAct / Tool-Calling Loop thuần `asyncio` (không LangChain/CrewAI để giữ 1.0 GB RAM), giới hạn `MAX_AGENT_STEPS <= 5`, kiểm soát `QuotaManager` từng bước, kết nối Read-Only tới GitHub MCP & Database MCP và stream tiến trình qua SSE.
 - **Frontend 3 tầng vai trò** — Workspace (nhân viên), Tenant Admin, Platform Admin; dashboard realtime qua SSE.
 - **Vận hành $0** — Nginx TLS + Let's Encrypt trên e2-micro, SPA tĩnh trên Vercel Hobby, DuckDNS cho tên miền động.
 
@@ -53,6 +54,8 @@ Vercel Hobby  ──── API + SSE (HTTPS) ────►  <ten>.duckdns.org
 **Luồng ingest:** upload → kiểm tra size/MIME → parse trong RAM → SHA-256 chống trùng → chunk parent/child → embed child chunks (Gemini Embedding API) → ghi PostgreSQL + FAISS → hủy file gốc.
 
 **Luồng hỏi đáp:** câu hỏi → kiểm tra quota (30 RPM / 16K TPM mỗi tenant) → hybrid search → lọc ngữ cảnh 3 tầng → prompt Gemini 3.5 Flash Lite → trả lời kèm trích dẫn (JSON hoặc SSE).
+
+**Luồng AI Agent (MCP Client):** câu hỏi cần tra cứu đa nguồn → Agent Loop (`MAX_AGENT_STEPS <= 5`, kiểm soát quota từng bước) → gọi JSON-RPC tới **Database MCP** (SQL Read-Only / KB) hoặc **GitHub MCP** (code, issue, PR Read-Only) → bọc observation chống prompt injection → tổng hợp kết quả & stream từng bước qua SSE.
 
 ---
 

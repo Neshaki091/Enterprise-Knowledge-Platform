@@ -104,6 +104,12 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LLM_API_KEY", "GEMMA_API_KEY"),
     )
 
+    # AI Agent Loop & MCP Client (GitHub MCP + Database MCP)
+    AGENT_MAX_STEPS: int = Field(default=5, ge=1, le=5)
+    AGENT_MAX_TOOL_CALLS_PER_STEP: int = Field(default=3, ge=1, le=3)
+    AGENT_TOOL_TIMEOUT_SEC: float = Field(default=15.0, ge=1.0, le=30.0)
+    GITHUB_MCP_DEFAULT_URL: Optional[str] = None
+
     @property
     def effective_llm_api_key(self) -> Optional[str]:
         """Ưu tiên LLM_API_KEY nếu là key thật, ngược lại dùng chung GOOGLE_API_KEY."""

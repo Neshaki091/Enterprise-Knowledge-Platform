@@ -2,9 +2,9 @@
 
 Công cụ độc lập phục vụ **Phase 3 (Sprint 9)** để:
 1. **Khởi tạo 1 lần duy nhất ~100 User ID** bằng LLM (`ux_sim_users`), phân bổ qua các Tenants (tối đa 10 user/tenant), không bao giờ tạo lại user khi chạy các lần tiếp theo.
-2. **Mô phỏng hành vi người dùng thật bằng LLM:** Mỗi bước gửi kèm `last_query` + `last_llm_reply` (câu trả lời RAG gần nhất) để LLM quyết định hành động tiếp theo (`search_hybrid`, `chat_stream`, `chat_query`, `submit_feedback`, `list_documents`, `exit_session`).
+2. **Mô phỏng hành vi người dùng thật bằng LLM:** Mỗi bước gửi kèm `last_query` + `last_llm_reply` (câu trả lời RAG gần nhất) để LLM quyết định hành động tiếp theo (`search_hybrid`, `chat_stream`, `chat_query`, `submit_feedback`, `list_documents`, `exit_session`) kèm mức `effort` (`fast` ít vòng lặp hoặc `high` nhiều vòng lặp Agent).
 3. **Lưu toàn bộ dữ liệu lên Supabase Cloud DB** (`ux_sim_users`, `ux_sim_runs`, `ux_sim_events`, `ux_sim_mcp_checks`) theo từng timestamp: `user_id`, `query`, `llm_reply`, `context`, `ttfb_ms`, `total_latency_ms`, `tokens`, `http_status`, `feedback_rating`.
-4. **Test kết nối MCP Zero-Knowledge với Supabase Cloud DB dự án cũ:** Đăng ký DB qua `/api/v1/mcp/external-db`, cấp `db_jwt`, chạy `query_enterprise_db` (`SELECT`) và kiểm định chặn `DROP TABLE`.
+4. **Test kết nối MCP Zero-Knowledge với Supabase Cloud DB dự án cũ & Agent Loop:** Đăng ký DB qua `/api/v1/mcp/external-db`, cấp `db_jwt`, chạy `query_enterprise_db` (`SELECT`), kiểm định chặn `DROP TABLE`, kiểm định SSRF Guard `/api/v1/agent/probe-url` và xác minh vòng lặp `effort=high` (`/api/v1/chat/query` trả đủ 6 trường trace).
 5. **Tổng hợp toàn diện chỉ số UX** ra `phase3_ux_sim/reports/latest_ux_report.md` và GitHub Step Summary.
 
 ## Trạng thái hiện tại (2026-11-28)

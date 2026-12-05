@@ -1,8 +1,8 @@
 # AGENTS.md --- Quy chuẩn Hoạt động & Hướng dẫn Coding Agent
 
 **Dự án:** Enterprise AI Knowledge Platform (Multi-Tenant SaaS)  
-**Phiên bản:** 2.1  
-**Ngày thiết lập:** 2026-11-23  
+**Phiên bản:** 2.2  
+**Ngày cập nhật:** 2026-12-05  
 
 ---
 
@@ -67,6 +67,11 @@ Agent phải luôn kiểm tra mã nguồn để không vi phạm các quy tắc 
    - `DB_RLS_ENABLED=true` và role kết nối CSDL bắt buộc là role ứng dụng **NOSUPERUSER / NOBYPASSRLS** (ví dụ `saas_app`). PostgreSQL cho superuser đi xuyên RLS kể cả khi bảng đã `FORCE ROW LEVEL SECURITY`.
    - `scripts/init_db_app_role.sh` chỉ tạo role này khi Docker volume PostgreSQL còn trống. Với volume đã tồn tại, phải tạo role và chuyển quyền sở hữu bảng thủ công trước khi bật RLS; nếu không, ứng dụng sẽ từ chối khởi động (fail-closed).
    - Alembic migrations phải chạy bằng cùng role ứng dụng (`scripts/docker_entrypoint.sh` tự chạy `alembic upgrade head` trong container).
+8. **Kiến trúc AI Agent Loop & MCP Client (GitHub MCP + Database MCP):**
+   - **Zero Heavy Frameworks:** Trên 1.0 GB RAM (`e2-micro`), cấm cài `LangChain`, `CrewAI`, `LlamaIndex` hay `AutoGen`. Phải tự tay xây dựng **ReAct / Tool-Calling Agent Loop** thuần Python `asyncio` + `httpx` theo quy chuẩn "Tự code lần đầu" để học viên nắm vững bản chất điều phối AI Agent.
+   - **Bounded Agent Loop & Quota Guard:** Mọi vòng lặp suy luận (`Reason ➔ Tool Call ➔ Observe ➔ Iterate`) bắt buộc giới hạn `MAX_AGENT_STEPS <= 5`, `MAX_TOOL_CALLS_PER_STEP <= 3`, timeout mỗi tool call `<= 15s`, và gọi `QuotaManager` (`acquire()` / `reconcile_tokens()` / `charge_tokens()`) ở **từng bước gọi LLM** trong vòng lặp để không vượt trần `30 RPM / 16K TPM`.
+   - **Bảo mật GitHub MCP & Database MCP (Fail-Closed & Read-Only):** Credential kết nối MCP ngoài (`github_pat`, `db_jwt`, `tenant_secret`) phải cô lập theo tenant, mã hóa `AES-256-GCM` + `PBKDF2`, không lưu plaintext trong DB/log. Mặc định chỉ bật tool **Read-Only** (Database MCP qua SQL AST Guard `SELECT` + `allowed_tables` + cap 50 dòng; GitHub MCP chỉ tìm code, đọc file, xem Issue/PR/Commit); mọi thao tác ghi/sửa trên GitHub hoặc DB ngoài mặc định **DENY** nếu thiếu xác nhận tường minh từ người dùng (Human-in-the-Loop).
+   - **Chống Indirect Prompt Injection & Quan sát SSE:** Kết quả trả về từ GitHub MCP / Database MCP phải bọc trong thẻ dữ liệu tách biệt (untrusted observation), không cho phép nội dung từ repo/DB ghi đè chỉ thị hệ thống; stream từng sự kiện `agent_step` / `tool_call` / `tool_result` qua SSE để minh bạch và debug.
 
 ---
 

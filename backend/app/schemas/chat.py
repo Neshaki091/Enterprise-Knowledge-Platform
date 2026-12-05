@@ -4,8 +4,9 @@ Pydantic Schemas phục vụ yêu cầu hỏi đáp RAG (Chat Query) và trích 
 """
 
 import uuid
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator
+from app.schemas.agent import AdHocMCPServerLink
 from app.schemas.search import SearchResultItem
 
 
@@ -34,6 +35,13 @@ class ChatQueryRequest(BaseModel):
         "hybrid",
         description="Chế độ suy luận: 'hybrid' (mặc định: gọi Cloud LLM thật kèm fallback an toàn), 'real', 'mock', 'retrieval_only'"
     )
+    effort: Literal["fast", "high"] = Field(
+        "fast",
+        description="'fast': hỏi đáp RAG 1 bước (1 RPM) hoặc Agent <= 2 vòng nếu có MCP link; 'high': Agent Loop nhiều vòng (<= 5 bước)."
+    )
+    max_steps: Optional[int] = Field(None, ge=1, le=5, description="Giới hạn số vòng lặp Agent nếu chạy chế độ nhiều vòng")
+    mcp_servers: List[AdHocMCPServerLink] = Field(default_factory=list, description="Link MCP Server ngoài gắn trực tiếp")
+    mcp_server_ids: List[uuid.UUID] = Field(default_factory=list, description="ID link MCP Server ngoài đã lưu")
 
     @field_validator("query")
     @classmethod

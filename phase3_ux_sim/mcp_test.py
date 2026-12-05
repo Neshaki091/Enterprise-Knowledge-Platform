@@ -144,6 +144,27 @@ async def run_mcp_supabase_check(
         )
         blocked_ddl = bad_res.status_code == 200 and bad_res.json().get("result", {}).get("isError") is True
 
+        # 3. Kiểm tra SSRF Guard trên /api/v1/agent/probe-url & Agent Loop high (mock $0)
+        ssrf_res = await client.post(
+            "/api/v1/agent/probe-url",
+            json={"server_url": "http://169.254.169.254/latest/meta-data"},
+            headers=headers,
+        )
+        ssrf_blocked = ssrf_res.status_code == 400
+
+        agent_res = await client.post(
+            "/api/v1/chat/query",
+            json={"query": "Kiểm tra vòng lặp Agent MCP", "mode": "mock", "effort": "high"},
+            headers=headers,
+        )
+        agent_high_ok = False
+        if agent_res.status_code == 200:
+            trace = (agent_res.json().get("compression_stats") or {}).get("trace") or []
+            agent_high_ok = bool(trace) and all(
+                all(k in st for k in ("context", "plan", "task", "pretask_result", "tool_list", "status"))
+                for st in trace
+            )
+
         check = UxSimMcpCheck(
             run_id=run_id,
             tenant_id=owner_user.tenant_id,
@@ -152,7 +173,7 @@ async def run_mcp_supabase_check(
             row_count=row_count,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
             readonly_guard_blocked=blocked_ddl,
-            passed=bool(ok_select and blocked_ddl),
+            passed=bool(ok_select and blocked_ddl and ssrf_blocked and agent_high_ok),
             details={
                 "db_type": db_type,
                 "supabase_cloud": cfg.is_supabase_cloud,
@@ -161,6 +182,8 @@ async def run_mcp_supabase_check(
                 "select_ok": ok_select,
                 "select_error": select_error,
                 "ddl_blocked": blocked_ddl,
+                "ssrf_blocked": ssrf_blocked,
+                "agent_high_loop_ok": agent_high_ok,
             },
         )
         await storage.record_mcp_check(check)

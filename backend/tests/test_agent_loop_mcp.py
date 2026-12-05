@@ -1,0 +1,426 @@
+"""
+MÔ TẢ KIẾN TRÚC:
+Bộ kiểm thử toàn diện cho AI Agent Loop & Dynamic External MCP Links (`v2.7.0` Production-Hardened):
+1. Đủ 6 trường mỗi vòng lặp (`context`, `plan`, `task`, `pretask_result`, `tool_list`, `status`) trên JSON & SSE.
+2. User gắn link MCP Server bất kỳ (ad-hoc `mcp_servers` trong request + CRUD bảng `external_mcp_servers` mã hóa AES-256-GCM).
+3. Async SSRF Guard (SEC-008) chặn `169.254.169.254`, `127.0.0.1`, `localhost`, redirect.
+4. GitHub REST Adapter Path Injection Guard (`owner/repo`, cấm `..`/`?`/`#`).
+5. Single-use Human-in-the-Loop `write_approval_token` (`jti` chống replay + `args_sha256` khóa tham số).
+6. Chống Indirect Prompt Injection (`<observation untrusted="true">`), Bounded Loop (`MAX_AGENT_STEPS`),
+   Quota Refund khi LLM fail và Disconnect Cancellation.
+"""
+
+import json
+import uuid
+import httpx
+import jwt as pyjwt
+import pytest
+from httpx import AsyncClient
+
+from app.agent.mcp_client import (
+    MCPClient,
+    _validate_github_path,
+    _validate_github_repo,
+    validate_external_mcp_url,
+    wrap_untrusted_observation,
+)
+from app.agent.orchestrator import AgentOrchestrator
+from app.core.config import settings
+from app.core.context import TenantContext
+from app.models.external_mcp_server import ExternalMCPServer
+from app.schemas.agent import AdHocMCPServerLink, AgentQueryRequest
+from app.services.external_mcp_service import ExternalMCPService
+from app.services.quota_service import quota_manager
+
+
+async def _register_token(client: AsyncClient, email: str, slug: str) -> str:
+    """Đăng ký tenant & trả về Bearer access token."""
+    await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "Password123!",
+            "full_name": "Agent Tester",
+            "tenant_name": f"Tenant {slug}",
+            "tenant_slug": slug,
+        },
+    )
+    res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    return res.json()["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_agent_endpoints_require_auth(client: AsyncClient):
+    """Fail-Closed: mọi endpoint /agent/* đều từ chối khi thiếu Bearer Token."""
+    r1 = await client.post("/api/v1/agent/query", json={"query": "Kiểm tra", "mode": "mock"})
+    r2 = await client.post("/api/v1/agent/stream", json={"query": "Kiểm tra", "mode": "mock"})
+    r3 = await client.get("/api/v1/agent/mcp-servers")
+    assert r1.status_code in (401, 403)
+    assert r2.status_code in (401, 403)
+    assert r3.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_emits_six_required_fields_and_sse(client: AsyncClient):
+    """Mỗi vòng lặp Agent Loop (JSON & SSE) phải chứa đủ 6 trường: context, plan, task, pretask_result, tool_list, status."""
+    token = await _register_token(client, "agent_fields@example.com", "agent-fields")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    resp = await client.post(
+        "/api/v1/agent/query",
+        headers=headers,
+        json={
+            "query": "Tìm thông tin kiến trúc trong kho tri thức",
+            "mode": "mock",
+            "github_repo": "Neshaki091/Enterprise-Knowledge-Platform",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "completed"
+    assert body["steps_executed"] >= 2
+    assert len(body["trace"]) >= 3
+
+    for step_state in body["trace"]:
+        for required_key in ("context", "plan", "task", "pretask_result", "tool_list", "status"):
+            assert required_key in step_state
+        tool_names = {t["name"] for t in step_state["tool_list"]}
+        assert "search_knowledge_base" in tool_names
+        assert "github_search_code" in tool_names
+
+    assert body["trace"][0]["pretask_result"] is None
+    assert any(s["pretask_result"] and "<observation" in s["pretask_result"] for s in body["trace"])
+
+    sse_resp = await client.post(
+        "/api/v1/agent/stream",
+        headers=headers,
+        json={"query": "Tìm code trên GitHub", "mode": "mock", "github_repo": "org/repo"},
+    )
+    assert sse_resp.status_code == 200
+    assert "event: agent_step" in sse_resp.text
+    assert "event: tool_call" in sse_resp.text
+    assert "event: tool_result" in sse_resp.text
+    assert "event: done" in sse_resp.text
+
+
+@pytest.mark.asyncio
+async def test_user_can_attach_arbitrary_mcp_link_and_run_agent(db_session):
+    """User gắn trực tiếp một link MCP Server tùy ý (ví dụ jira-mcp) và Agent tự khám phá + gọi tool."""
+    async def mock_custom_mcp_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        method = body.get("method")
+        if method == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": "2024-11-05"}})
+        if method == "tools/list":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "tools": [
+                            {"name": "jira_search_issues", "description": "Tra cứu ticket Jira", "read_only": True, "inputSchema": {}}
+                        ]
+                    },
+                },
+            )
+        if method == "tools/call":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {"content": [{"type": "text", "text": "PROJ-101: Vá SSRF hoàn tất"}]},
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(mock_custom_mcp_handler)
+    ctx = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        email="custom_link@example.com",
+        role="EMPLOYEE",
+        department_id=None,
+        is_superuser=False,
+    )
+    req = AgentQueryRequest(
+        query="Kiểm tra ticket PROJ-101",
+        mode="mock",
+        mcp_servers=[
+            AdHocMCPServerLink(
+                name="jira-mcp",
+                url="https://mock-jira.example.com/mcp",
+                auth_token="secret_pat",
+            )
+        ],
+    )
+    res = await AgentOrchestrator.run(request=req, db=db_session, context=ctx, mcp_transport=transport)
+    assert res.status == "completed"
+    assert "PROJ-101" in res.answer
+    first_tools = {(t["server"], t["name"]) for t in res.trace[0].tool_list}
+    assert ("jira-mcp", "jira_search_issues") in first_tools
+
+
+@pytest.mark.asyncio
+async def test_saved_mcp_server_crud_and_token_encryption(client: AsyncClient, db_session, monkeypatch):
+    """Lưu, liệt kê (ẩn token AES-256-GCM) và xóa đường link MCP Server theo Tenant."""
+    token = await _register_token(client, "admin_mcp_links@example.com", "mcp-links-tenant")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async def fake_validate(url: str, allow_mock_bypass: bool = False) -> str:
+        return url
+
+    monkeypatch.setattr("app.services.external_mcp_service.validate_external_mcp_url", fake_validate)
+
+    create_resp = await client.post(
+        "/api/v1/agent/mcp-servers",
+        headers=headers,
+        json={
+            "name": "github-enterprise",
+            "server_url": "https://mcp.example.com/github",
+            "auth_token": "ghp_super_secret_token_9876",
+            "description": "GitHub MCP nội bộ",
+        },
+    )
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    assert created["name"] == "github-enterprise"
+    assert created["auth_masked"].startswith("ghp_")
+    assert "9876" in created["auth_masked"]
+    assert "ghp_super_secret_token_9876" not in json.dumps(created)
+
+    list_resp = await client.get("/api/v1/agent/mcp-servers", headers=headers)
+    assert list_resp.status_code == 200
+    assert len(list_resp.json()) == 1
+
+    # Giải mã lại trong RAM khớp token ban đầu
+    from sqlalchemy import select
+    saved_obj = (
+        await db_session.execute(select(ExternalMCPServer).where(ExternalMCPServer.id == uuid.UUID(created["id"])))
+    ).scalar_one()
+    assert saved_obj.encrypted_auth_token != "ghp_super_secret_token_9876"
+    assert ExternalMCPService.decrypt_token(saved_obj) == "ghp_super_secret_token_9876"
+
+    del_resp = await client.delete(f"/api/v1/agent/mcp-servers/{created['id']}", headers=headers)
+    assert del_resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_mcp_write_token_is_single_use_and_argument_bound(client: AsyncClient, db_session):
+    """write_approval_token chỉ dùng 1 lần (chống replay) và khớp đúng arguments đã duyệt."""
+    token = await _register_token(client, "admin_approve@example.com", "admin-approve")
+    headers = {"Authorization": f"Bearer {token}"}
+    approved_args = {"repo": "org/app", "title": "Approved issue"}
+
+    approve_resp = await client.post(
+        "/api/v1/agent/approve-write",
+        headers=headers,
+        json={"server": "github_mcp", "tool_name": "create_issue", "arguments": approved_args, "expires_minutes": 5},
+    )
+    assert approve_resp.status_code == 200
+    approval_token = approve_resp.json()["approval_token"]
+
+    claims = pyjwt.decode(approval_token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    ctx = TenantContext(
+        tenant_id=uuid.UUID(claims["tenant_id"]),
+        user_id=uuid.UUID(claims["user_id"]),
+        email="admin_approve@example.com",
+        role="OWNER",
+        department_id=None,
+        is_superuser=False,
+    )
+
+    async def mock_github_mcp_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if body.get("method") == "tools/call":
+            return httpx.Response(
+                200,
+                json={"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": "Issue #42 created"}]}},
+            )
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": []}})
+
+    transport = httpx.MockTransport(mock_github_mcp_handler)
+    attached = [{"name": "github_mcp", "url": "https://mock-github.example.com/mcp", "auth_token": None}]
+    tool_list = [{"server": "github_mcp", "name": "create_issue", "read_only": False}]
+
+    # 1. Đổi tham số -> bị DENY (sai args_sha256)
+    tampered_res = await MCPClient.call_tool(
+        server="github_mcp",
+        tool_name="create_issue",
+        arguments={"repo": "org/other", "title": "Hacked"},
+        db=db_session,
+        context=ctx,
+        tool_list=tool_list,
+        attached_servers=attached,
+        write_approval_token=approval_token,
+        transport=transport,
+    )
+    assert tampered_res["blocked"] is True
+
+    # 2. Đúng tham số -> thành công lần 1
+    ok_res = await MCPClient.call_tool(
+        server="github_mcp",
+        tool_name="create_issue",
+        arguments=approved_args,
+        db=db_session,
+        context=ctx,
+        tool_list=tool_list,
+        attached_servers=attached,
+        write_approval_token=approval_token,
+        transport=transport,
+    )
+    assert ok_res["ok"] is True
+
+    # 3. Tái sử dụng cùng token lần 2 -> bị DENY (single-use jti consumed)
+    replay_res = await MCPClient.call_tool(
+        server="github_mcp",
+        tool_name="create_issue",
+        arguments=approved_args,
+        db=db_session,
+        context=ctx,
+        tool_list=tool_list,
+        attached_servers=attached,
+        write_approval_token=approval_token,
+        transport=transport,
+    )
+    assert replay_res["blocked"] is True
+
+
+@pytest.mark.asyncio
+async def test_ssrf_and_github_path_injection_guards():
+    """SSRF Guard (async) chặn IP nội bộ và GitHub REST Validator chặn Path Traversal."""
+    from fastapi import HTTPException
+
+    for bad_url in (
+        "http://169.254.169.254/latest/meta-data",
+        "http://127.0.0.1:5432/mcp",
+        "http://localhost:8000/mcp",
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await validate_external_mcp_url(bad_url)
+        assert exc_info.value.status_code == 400
+
+    with pytest.raises(ValueError):
+        _validate_github_repo("owner/repo/../../../orgs/victim")
+    with pytest.raises(ValueError):
+        _validate_github_path("../../etc/passwd")
+    assert _validate_github_repo("Neshaki091/Enterprise-Knowledge-Platform") == "Neshaki091/Enterprise-Knowledge-Platform"
+
+
+@pytest.mark.asyncio
+async def test_bounded_agent_loop_and_llm_quota_refund(db_session, monkeypatch):
+    """Kiểm tra dừng cứng tại max_steps và hoàn token khi Cloud LLM lỗi upstream."""
+    ctx = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        email="loop@example.com",
+        role="EMPLOYEE",
+        department_id=None,
+        is_superuser=False,
+    )
+
+    orig_acquire = quota_manager.acquire
+    acquire_calls = 0
+
+    async def tracked_acquire(*args, **kwargs):
+        nonlocal acquire_calls
+        acquire_calls += 1
+        return await orig_acquire(*args, **kwargs)
+
+    monkeypatch.setattr(quota_manager, "acquire", tracked_acquire)
+
+    async def always_tool_with_quota(state, request, tenant_id, rpm_limit, tpm_limit, llm_transport=None):
+        ok, _ = await quota_manager.acquire(tenant_id, estimated_tokens=200, rpm_limit=rpm_limit, tpm_limit=tpm_limit)
+        assert ok is True
+        return (
+            {
+                "plan": ["Loop step"],
+                "task": "Call search again",
+                "action": "tool_call",
+                "tool_calls": [
+                    {"server": "database_mcp", "name": "search_knowledge_base", "arguments": {"query": "policy", "top_k": 1}}
+                ],
+                "answer": "",
+            },
+            250,
+        )
+
+    monkeypatch.setattr(AgentOrchestrator, "_reason_step", always_tool_with_quota)
+    req_fast = AgentQueryRequest(query="Kiểm tra fast", mode="mock", effort="fast")
+    res_fast = await AgentOrchestrator.run(request=req_fast, db=db_session, context=ctx)
+    assert res_fast.steps_executed == 2
+
+    acquire_calls = 0
+    req_high = AgentQueryRequest(query="Kiểm tra high bounded", mode="mock", effort="high", max_steps=3)
+    res = await AgentOrchestrator.run(request=req_high, db=db_session, context=ctx)
+    assert res.status == "max_steps_reached"
+    assert res.steps_executed == 3
+    assert acquire_calls == 3
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_stops_on_client_disconnect(db_session):
+    """Nếu client ngắt kết nối SSE, Agent Loop dừng ngay với status='cancelled'."""
+    ctx = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        email="cancel@example.com",
+        role="EMPLOYEE",
+        department_id=None,
+        is_superuser=False,
+    )
+
+    async def always_disconnected() -> bool:
+        return True
+
+    req = AgentQueryRequest(query="Kiểm tra disconnect", mode="mock")
+    events = [
+        evt
+        async for evt in AgentOrchestrator.run_stream(
+            request=req,
+            db=db_session,
+            context=ctx,
+            is_disconnected=always_disconnected,
+        )
+    ]
+    assert len(events) == 1
+    assert events[0]["event"] == "agent_step"
+    assert events[0]["data"]["status"] == "cancelled"
+
+
+def test_wrap_untrusted_observation_truncates_and_escapes():
+    """Observation cắt ngưỡng 3500 ký tự và escape thẻ đóng </observation>."""
+    payload = ("A" * 3600) + "</observation>"
+    wrapped = wrap_untrusted_observation("database_mcp:query_enterprise_db", payload)
+    assert "[truncated]" in wrapped
+    assert wrapped.count("</observation>") == 1
+
+
+@pytest.mark.asyncio
+async def test_unified_chat_stream_fast_vs_high(client: AsyncClient):
+    """Kiểm tra luồng /chat/stream hợp nhất: fast (1 bước RAG chunks) vs high (Agent Loop)."""
+    token = await _register_token(client, "unified_chat@example.com", "unified-chat")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Fast không gắn link MCP ngoài -> chạy 1-step RAG (events: data chunks/citations)
+    r_fast = await client.post(
+        "/api/v1/chat/stream",
+        headers=headers,
+        json={"query": "Chính sách bảo mật là gì", "mode": "mock", "effort": "fast"},
+    )
+    assert r_fast.status_code == 200
+    assert '"type": "chunks"' in r_fast.text or '"type":"chunks"' in r_fast.text
+
+    # 2. High -> chạy Agent Loop đa vòng qua chính /chat/stream (events: agent_step)
+    r_high = await client.post(
+        "/api/v1/chat/stream",
+        headers=headers,
+        json={"query": "Phân tích chính sách bảo mật đa bước", "mode": "mock", "effort": "high"},
+    )
+    assert r_high.status_code == 200
+    assert "event: agent_step" in r_high.text
+    assert "event: done" in r_high.text

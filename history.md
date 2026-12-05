@@ -5,6 +5,40 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 2.7.0 — 2026-12-05
+
+**Trạng thái:** đã code + pytest verification (thêm AI Agent Loop & MCP Client, nâng từ `2.6.4` lên `2.7.0`).
+
+### So sánh với phiên bản `2.6.4` & Bổ sung AI Agent Loop (GitHub MCP + Database MCP)
+
+- **Điểm khác biệt cốt lõi so với `2.6.4`:**
+  - Ở `2.6.4`, hệ thống mới đóng vai trò **MCP Server** (`backend/app/mcp/server.py`) chờ AI Client bên ngoài gọi vào, và luồng hỏi đáp nội bộ mới chạy RAG một lượt (`/api/v1/chat/query`).
+  - Lên `2.7.0`, hệ thống bổ sung thêm vai trò **AI Agent Orchestrator & MCP Client** thuần Python `asyncio` + `httpx` (không cài LangChain/CrewAI để giữ trần 1.0 GB RAM), cho phép Agent tự lập kế hoạch, gọi đa công cụ qua **Database MCP** + **GitHub MCP**, quan sát kết quả và lặp suy luận đến khi đủ dữ kiện.
+- **Thay đổi kỹ thuật:**
+  - `backend/app/core/version.py` & `backend/app/core/config.py`: nâng `APP_VERSION = "2.7.0"`; thêm `AGENT_MAX_STEPS=5`, `AGENT_MAX_TOOL_CALLS_PER_STEP=3`, `AGENT_TOOL_TIMEOUT_SEC=15.0`, `GITHUB_MCP_DEFAULT_URL`.
+  - `backend/app/schemas/agent.py`: định nghĩa `AgentLoopState`, `AgentToolCall`, `AgentQueryRequest`, `AgentQueryResponse`. Ở **mỗi vòng lặp**, Agent bắt buộc gửi đủ 6 trường trạng thái cả vào prompt LLM lẫn qua SSE `agent_step`: `context`, `plan`, `task`, `pretask_result`, `tool_list`, `status`.
+  - `backend/app/agent/mcp_client.py`: cài đặt `MCPClient` JSON-RPC 2.0 (`initialize` ➔ `tools/list` ➔ `tools/call`) kết nối **Database MCP** (qua `MCPServer` nội bộ) và **GitHub MCP** (qua HTTP JSON-RPC ngoài hoặc Read-Only GitHub REST Adapter); áp dụng timeout `<= 15s`, Fail-Closed Read-Only mặc định (chặn tool ghi nếu thiếu `approved_write_tools`), và `wrap_untrusted_observation()` bọc `<observation untrusted="true">` chống Indirect Prompt Injection.
+  - `backend/app/agent/orchestrator.py`: cài đặt `AgentOrchestrator` (ReAct / Tool-Calling Loop) giới hạn cứng `MAX_AGENT_STEPS <= 5`, gọi `QuotaManager.acquire()` / `reconcile_tokens()` / `charge_tokens()` ở **từng bước** để bảo vệ trần `30 RPM / 16K TPM`, và stream các sự kiện `agent_step`, `tool_call`, `tool_result`, `token`, `done`.
+  - `backend/app/models/external_mcp_server.py`, `backend/alembic/versions/0013_add_external_mcp_servers.py` (`revision="0013_ext_mcp_servers"`), & `backend/app/services/external_mcp_service.py`: cho phép người dùng/doanh nghiệp **gắn & lưu đường link bất kỳ MCP Server ngoài** (GitHub MCP, Jira, Notion, API riêng) theo từng Tenant với PostgreSQL `FORCE ROW LEVEL SECURITY` và mã hóa `auth_token` bằng `AES-256-GCM + PBKDF2`.
+  - `backend/app/api/v1/endpoints/agent.py` & `router.py`: mở đầy đủ endpoints:
+    - `POST /GET /DELETE /api/v1/agent/mcp-servers`, `POST .../ping`, `POST /api/v1/agent/probe-url` (dán link MCP kiểm tra `initialize` + `tools/list` ngay trước khi gắn),
+    - `POST /api/v1/agent/approve-write` (`write_approval_token` HMAC/JWT dùng một lần gắn `jti` + `args_sha256`),
+    - `POST /api/v1/agent/query` & `POST /api/v1/agent/stream` (hỗ trợ gắn cả `mcp_servers` ad-hoc trong phiên lẫn `mcp_server_ids` đã lưu).
+  - **Production Hardening cho `2.7.0`:**
+    - *Async SSRF Guard (`SEC-008`):* `await validate_external_mcp_url()` dùng `loop.getaddrinfo` bất đồng bộ (timeout 3s, không block 1 async worker), chặn IP private/loopback/`169.254.169.254`, ép `https://` ở production và `follow_redirects=False`; chặn URL Path Traversal ở GitHub REST adapter.
+    - *Giải phóng DB Pool (`v2.6.4` pattern) & Concurrency Gate:* `AgentOrchestrator.run_stream()` gọi `await db.close()` trên PostgreSQL trước khi vào vòng lặp gọi Cloud LLM/MCP ngoài (chỉ mở `AsyncSessionLocal()` ngắn khi gọi `database_mcp`), kèm `_MAX_INFLIGHT_AGENTS = 4` (`HTTP 429`).
+    - *LLM Reliability & Budget:* Retry 4 lần Exponential Backoff (`429/502/503/504`) kèm hoàn token (`reconcile_tokens(..., 0)`) khi LLM fail, Native JSON Output (`responseMimeType: "application/json"`), parse `AgentToolCall` an toàn tránh crash SSE, rút gọn `tool_list` ngay từ bước 1 (`_compact_tool_schema`) và ở bước 2+, nối `ContextFilterPipeline` vào cả `MCPServer.search_knowledge_base` (`550 tok`) lẫn `ContextFilterPipeline.compress_plain_text` cho observation từ MCP ngoài (`450 tok` ở `fast`, `650 tok` ở `high`), và ngắt vòng lặp khi client SSE disconnect (`status="cancelled"`).
+  - **Hợp nhất 1 luồng Chat + Agent với 2 mức `effort` (`fast` vs `high`):**
+    - `POST /api/v1/chat/query` & `/stream`: hợp nhất với `effort="fast"` (1 bước RAG `1 RPM` giữ nguyên `SessionMemory`/BYTEA/`citations` khi chỉ tra nội bộ, hoặc tối đa `2` bước Agent nếu gắn link MCP ngoài) vs `effort="high"` (ReAct Agent Loop đa bước `<= 5` bước).
+    - **Frontend (`frontend/src`):** Bổ sung tab **Link MCP Ngoài** trên `McpConnectorsPage.tsx` (dán link, kiểm tra tools live, lưu/ping/xóa) và hợp nhất `ChatPage.tsx` về một Trợ lý duy nhất với nút chọn **Fast (Ít vòng)** / **High (Nhiều vòng)** kèm thanh **Link MCP** gắn trực tiếp.
+  - **Đồng bộ `load_tests/` & `phase3_ux_sim/`:**
+    - `load_tests/`: `k6/common.js` hỗ trợ `CHAT_EFFORT` (`fast` | `high` | `mixed`), `sse_probe.py` hỗ trợ `--effort`, `idor_probe.py` kiểm tra thêm chặn SSRF (`/api/v1/agent/probe-url`) và `mcp_server_ids` chéo tenant (`404`).
+    - `phase3_ux_sim/`: `llm_persona.py` & `agent_simulator.py` sinh và parse cả SSE RAG chuẩn (`fast`) lẫn Agent Loop (`high`: `agent_step`, `tool_result`, `done`), còn `mcp_test.py` kiểm thử thêm SSRF Guard & Agent Loop 6 trường.
+  - `backend/tests/test_agent_loop_mcp.py`: bộ test kiểm tra 6 trường mỗi bước, gắn link MCP tùy ý, CRUD `external_mcp_servers`, Async SSRF Guard, GitHub Path Injection Guard, single-use `write_approval_token`, Prompt Injection, Bounded Loop, `QuotaManager` và disconnect cancellation.
+  - Tài liệu kiến trúc đồng bộ phiên bản `2.2`: `AGENTS.md`, `SR.md`, `ANON.md`, `README.md`, `task/ROADMAP.md`, `task/sprint-11-agent-loop-mcp-client.md`.
+
+---
+
 ## 2.6.4 — 2026-12-01
 
 **Trạng thái:** đã code + 80 test backend PASS + 59/59 endpoint test PASS (`078a335`); **chờ build/push/deploy**.

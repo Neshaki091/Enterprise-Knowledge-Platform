@@ -370,4 +370,4 @@ docker exec saas_fastapi_backend python /app/scripts/export_ragas_dataset.py --m
 ```
 
 Tài liệu liên quan: `load_tests/README.md`, `phase3_ux_sim/README.md`,
-`scripts/README_ragas_export.md`, `task/sprint-9-synthetic-business-hours-load.md`.
+`scripts/README_ragas_export.md`, `task/sprint-9-synthetic-business-hours-load.md`, `task/sprint-11-agent-loop-mcp-client.md`.

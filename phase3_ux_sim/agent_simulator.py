@@ -55,20 +55,24 @@ async def _run_sse_chat(
     client: httpx.AsyncClient,
     headers: Dict[str, str],
     query: str,
+    effort: str = "fast",
 ) -> Tuple[int, float, float, str, Dict[str, Any], int, int, int, Optional[str]]:
-    """Gọi POST /api/v1/chat/stream và đo TTFB + toàn bộ câu trả lời/context + egress bytes."""
+    """Gọi POST /api/v1/chat/stream (cả RAG Fast lẫn Agent High/MCP) và đo TTFB + egress bytes."""
     t0 = time.perf_counter()
     ttfb_ms = 0.0
     tokens_out: List[str] = []
     chunks_ctx: List[Dict[str, Any]] = []
     comp_stats: Dict[str, Any] = {}
+    agent_steps_count = 0
+    agent_done_meta: Dict[str, Any] = {}
+    current_event = "message"
     egress_bytes = 300  # Ước lượng tối thiểu HTTP response headers
 
     try:
         async with client.stream(
             "POST",
             "/api/v1/chat/stream",
-            json={"query": query, "top_k": 3, "mode": "hybrid"},
+            json={"query": query, "top_k": 3, "mode": "hybrid", "effort": effort},
             headers=headers,
         ) as resp:
             status_code = resp.status_code
@@ -76,19 +80,40 @@ async def _run_sse_chat(
                 raw_err = await resp.aread()
                 egress_bytes += len(raw_err)
                 err_body = raw_err.decode("utf-8", errors="replace")[:300]
-                return status_code, 0.0, (time.perf_counter() - t0) * 1000.0, "", {"egress_bytes": egress_bytes}, 0, 0, 0, err_body
+                return status_code, 0.0, (time.perf_counter() - t0) * 1000.0, "", {"egress_bytes": egress_bytes, "effort": effort}, 0, 0, 0, err_body
 
             async for raw_line in resp.aiter_lines():
                 egress_bytes += len(raw_line.encode("utf-8")) + 1
                 line = raw_line.strip()
-                if not line.startswith("data: "):
+                if not line:
+                    current_event = "message"
+                    continue
+                if line.startswith("event:"):
+                    current_event = line[6:].strip()
+                    continue
+                if not line.startswith("data:"):
                     continue
                 if ttfb_ms == 0.0:
                     ttfb_ms = (time.perf_counter() - t0) * 1000.0
                 try:
-                    ev = json.loads(line[6:])
+                    ev = json.loads(line[5:].strip())
                 except json.JSONDecodeError:
                     continue
+
+                if current_event == "agent_step":
+                    agent_steps_count += 1
+                    continue
+                if current_event == "token" and "text" in ev:
+                    tokens_out.append(str(ev.get("text", "")))
+                    continue
+                if current_event == "done":
+                    agent_done_meta = ev
+                    if not tokens_out and ev.get("answer"):
+                        tokens_out.append(str(ev.get("answer", "")))
+                    continue
+                if current_event == "error":
+                    return 500, ttfb_ms, (time.perf_counter() - t0) * 1000.0, "", {"chunks": chunks_ctx, "egress_bytes": egress_bytes, "effort": effort}, 0, 0, 0, str(ev.get("detail") or ev.get("message"))
+
                 etype = ev.get("type")
                 if etype == "chunks":
                     chunks_ctx = ev.get("data", [])
@@ -96,17 +121,20 @@ async def _run_sse_chat(
                 elif etype == "token":
                     tokens_out.append(str(ev.get("content", "")))
                 elif etype == "error":
-                    return 500, ttfb_ms, (time.perf_counter() - t0) * 1000.0, "", {"chunks": chunks_ctx, "egress_bytes": egress_bytes}, 0, 0, 0, str(ev.get("message"))
+                    return 500, ttfb_ms, (time.perf_counter() - t0) * 1000.0, "", {"chunks": chunks_ctx, "egress_bytes": egress_bytes, "effort": effort}, 0, 0, 0, str(ev.get("message"))
     except httpx.HTTPError as exc:
-        return 599, 0.0, (time.perf_counter() - t0) * 1000.0, "", {"egress_bytes": egress_bytes}, 0, 0, 0, str(exc)
+        return 599, 0.0, (time.perf_counter() - t0) * 1000.0, "", {"egress_bytes": egress_bytes, "effort": effort}, 0, 0, 0, str(exc)
 
     total_ms = (time.perf_counter() - t0) * 1000.0
     reply = "".join(tokens_out).strip()
-    in_tok = int(comp_stats.get("original_tokens", 0))
+    in_tok = int(comp_stats.get("original_tokens", agent_done_meta.get("tokens_used", 0)))
     comp_tok = int(comp_stats.get("compressed_tokens", 0))
     out_tok = max(0, len(reply) // 4)
     ctx_payload = {
         "egress_bytes": egress_bytes,
+        "effort": effort,
+        "agent_steps_count": agent_steps_count,
+        "agent_status": agent_done_meta.get("status"),
         "compression_stats": comp_stats,
         "retrieved_chunks_preview": [
             {
@@ -185,6 +213,7 @@ async def simulate_single_user_session(
             remaining_llm_queries=query_budget.remaining if query_budget else cfg.max_llm_queries_per_run,
         )
         action = decision["action"]
+        effort = decision.get("effort") if decision.get("effort") in ("fast", "high") else "fast"
         q_text = decision.get("query") or user.persona_goal
         reasoning = decision.get("reasoning") or ""
 
@@ -212,7 +241,7 @@ async def simulate_single_user_session(
 
         if action == "chat_stream":
             code, ttfb, total_ms, reply, ctx_json, in_t, comp_t, out_t, err = await _run_sse_chat(
-                client, headers, q_text
+                client, headers, q_text, effort=effort
             )
             last_query = q_text
             if reply:
@@ -240,7 +269,7 @@ async def simulate_single_user_session(
             t0 = time.perf_counter()
             r = await client.post(
                 "/api/v1/chat/query",
-                json={"query": q_text, "top_k": 3, "mode": "hybrid"},
+                json={"query": q_text, "top_k": 3, "mode": "hybrid", "effort": effort},
                 headers=headers,
             )
             ms = (time.perf_counter() - t0) * 1000.0

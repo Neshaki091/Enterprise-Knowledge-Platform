@@ -7,7 +7,9 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
+  Link2,
   Play,
   Plus,
   RefreshCw,
@@ -16,7 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { mcpApi } from "@/lib/api";
+import { agentApi, mcpApi } from "@/lib/api";
 import { describeApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/utils";
 import type {
@@ -24,6 +26,8 @@ import type {
   ExternalDBQueryResult,
   ExternalDBTokenResponse,
   ExternalDbType,
+  ExternalMCPProbeResponse,
+  ExternalMCPServerResponse,
   McpToolDefinition,
 } from "@/lib/types";
 import { PageHeader } from "@/components/layout/page-header";
@@ -89,9 +93,21 @@ export function McpConnectorsPage() {
   const [queryResult, setQueryResult] = useState<ExternalDBQueryResult | null>(null);
   const [queryError, setQueryError] = useState<string | null>(null);
 
+  // Quản lý đường link External MCP Servers do user gắn
+  const [extMcpName, setExtMcpName] = useState("github-mcp");
+  const [extMcpUrl, setExtMcpUrl] = useState("");
+  const [extMcpToken, setExtMcpToken] = useState("");
+  const [extMcpDesc, setExtMcpDesc] = useState("");
+  const [probeResult, setProbeResult] = useState<ExternalMCPProbeResponse | null>(null);
+
   const connectorsQuery = useQuery({
     queryKey: ["mcp", "external-dbs"],
     queryFn: mcpApi.listExternalDbs,
+  });
+
+  const mcpServersQuery = useQuery({
+    queryKey: ["agent", "mcp-servers"],
+    queryFn: agentApi.listMcpServers,
   });
 
   const toolsQuery = useQuery({
@@ -173,7 +189,57 @@ export function McpConnectorsPage() {
     },
   });
 
+  const probeUrlMutation = useMutation({
+    mutationFn: () => agentApi.probeUrl(extMcpUrl.trim(), extMcpToken.trim() || undefined),
+    onSuccess: (res) => {
+      setProbeResult(res);
+      if (res.reachable) {
+        toast.success(`Kết nối thành công! Tìm thấy ${res.tools_count} MCP tool(s).`);
+      } else {
+        toast.error(res.error || "Không kết nối được tới đường link MCP Server.");
+      }
+    },
+    onError: (err) => toast.error(describeApiError(err, "Link MCP không hợp lệ hoặc bị chặn SSRF")),
+  });
+
+  const createMcpServerMutation = useMutation({
+    mutationFn: agentApi.createMcpServer,
+    onSuccess: async (created) => {
+      toast.success(`Đã gắn MCP Server "${created.name}" vào doanh nghiệp`);
+      setExtMcpName("");
+      setExtMcpUrl("");
+      setExtMcpToken("");
+      setExtMcpDesc("");
+      setProbeResult(null);
+      await queryClient.invalidateQueries({ queryKey: ["agent", "mcp-servers"] });
+    },
+    onError: (err) => toast.error(describeApiError(err, "Không thể gắn MCP Server")),
+  });
+
+  const deleteMcpServerMutation = useMutation({
+    mutationFn: agentApi.deleteMcpServer,
+    onSuccess: async () => {
+      toast.success("Đã xóa MCP Server ngoài");
+      await queryClient.invalidateQueries({ queryKey: ["agent", "mcp-servers"] });
+    },
+    onError: (err) => toast.error(describeApiError(err, "Không thể xóa MCP Server")),
+  });
+
+  const pingMcpServerMutation = useMutation({
+    mutationFn: (serverId: string) => agentApi.pingMcpServer(serverId),
+    onSuccess: (res) => {
+      setProbeResult(res);
+      if (res.reachable) {
+        toast.success(`Ping OK (${res.tools_count} tools khả dụng)`);
+      } else {
+        toast.error(res.error || "Không phản hồi từ link MCP");
+      }
+    },
+    onError: (err) => toast.error(describeApiError(err, "Lỗi ping MCP Server")),
+  });
+
   const connectors = connectorsQuery.data ?? [];
+  const mcpServers: ExternalMCPServerResponse[] = mcpServersQuery.data ?? [];
   const tools = toolsQuery.data ?? [];
   const activeCount = useMemo(() => connectors.filter((c) => c.is_active).length, [connectors]);
   const mcpUrl = resolveMcpHttpUrl();
@@ -305,6 +371,7 @@ export function McpConnectorsPage() {
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="connectors">Kết nối DB riêng ({connectors.length})</TabsTrigger>
+          <TabsTrigger value="external-links">Link MCP Ngoài ({mcpServers.length})</TabsTrigger>
           <TabsTrigger value="mcp">Cổng MCP & Truy vấn thử</TabsTrigger>
         </TabsList>
 
@@ -617,6 +684,173 @@ export function McpConnectorsPage() {
                     )}
                   </div>
                 ) : null}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="external-links">
+          <div className="grid gap-6 lg:grid-cols-[420px_1fr]">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Link2 className="h-4 w-4 text-indigo-500" /> Gắn Link MCP Server Ngoài
+                </CardTitle>
+                <CardDescription>
+                  Dán đường dẫn HTTP/HTTPS của bất kỳ MCP Server nào (GitHub MCP, Notion, Jira, API nội bộ...).
+                  Hệ thống tự chặn IP nội bộ (SSRF Guard) và mã hóa Bearer Token bằng AES-256-GCM.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ext-mcp-name">Tên định danh Server (không dấu, không khoảng trắng)</Label>
+                  <Input
+                    id="ext-mcp-name"
+                    placeholder="github-mcp"
+                    value={extMcpName}
+                    onChange={(e) => setExtMcpName(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ext-mcp-url">Đường dẫn (MCP Server Link)</Label>
+                  <Input
+                    id="ext-mcp-url"
+                    type="url"
+                    placeholder="https://mcp.company.com/mcp"
+                    value={extMcpUrl}
+                    onChange={(e) => setExtMcpUrl(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ext-mcp-token">Bearer Token / PAT (tuỳ chọn)</Label>
+                  <Input
+                    id="ext-mcp-token"
+                    type="password"
+                    placeholder="ghp_... hoặc để trống nếu public"
+                    value={extMcpToken}
+                    onChange={(e) => setExtMcpToken(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ext-mcp-desc">Mô tả ngắn</Label>
+                  <Input
+                    id="ext-mcp-desc"
+                    placeholder="VD: Tra cứu repository và issue trên GitHub"
+                    value={extMcpDesc}
+                    onChange={(e) => setExtMcpDesc(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={probeUrlMutation.isPending || !extMcpUrl.trim()}
+                    onClick={() => probeUrlMutation.mutate()}
+                  >
+                    {probeUrlMutation.isPending ? <Spinner /> : <Globe />} Kiểm tra Link
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={createMcpServerMutation.isPending || !extMcpName.trim() || !extMcpUrl.trim()}
+                    onClick={() =>
+                      createMcpServerMutation.mutate({
+                        name: extMcpName.trim(),
+                        server_url: extMcpUrl.trim(),
+                        auth_token: extMcpToken.trim() || null,
+                        description: extMcpDesc.trim() || null,
+                      })
+                    }
+                  >
+                    {createMcpServerMutation.isPending ? <Spinner /> : <Plus />} Lưu Link MCP
+                  </Button>
+                </div>
+
+                {probeResult ? (
+                  <Alert
+                    variant={probeResult.reachable ? "success" : "destructive"}
+                    title={probeResult.reachable ? `Kết nối OK (${probeResult.tools_count} tools)` : "Kết nối thất bại"}
+                  >
+                    {probeResult.reachable ? (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {probeResult.tools.map((t) => (
+                          <Badge key={t.name} variant="outline" className="font-mono text-[10px]">
+                            {t.name}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : (
+                      <span>{probeResult.error}</span>
+                    )}
+                  </Alert>
+                ) : null}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Danh sách Link MCP Đang Gắn cho Tenant</CardTitle>
+                <CardDescription>
+                  Các server dưới đây tự động xuất hiện trong <code>tool_list</code> khi nhân viên bật chế độ AI Agent trên trang Chat.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {mcpServers.length === 0 ? (
+                  <EmptyState
+                    icon={Link2}
+                    title="Chưa gắn link MCP Server ngoài nào"
+                    description="Dán đường dẫn MCP Server ở khung bên trái để AI Agent có thể gọi trực tiếp GitHub, Jira hoặc API của bạn."
+                  />
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Tên Server</TableHead>
+                        <TableHead>URL</TableHead>
+                        <TableHead>Token</TableHead>
+                        <TableHead className="text-right">Thao tác</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {mcpServers.map((srv) => (
+                        <TableRow key={srv.id}>
+                          <TableCell className="font-mono text-xs font-semibold">{srv.name}</TableCell>
+                          <TableCell className="max-w-[260px] truncate font-mono text-xs" title={srv.server_url}>
+                            {srv.server_url}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="font-mono text-[10px]">
+                              {srv.auth_masked}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={pingMcpServerMutation.isPending}
+                                onClick={() => pingMcpServerMutation.mutate(srv.id)}
+                              >
+                                <Play /> Ping
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-600"
+                                disabled={deleteMcpServerMutation.isPending}
+                                onClick={() => deleteMcpServerMutation.mutate(srv.id)}
+                              >
+                                <Trash2 />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
               </CardContent>
             </Card>
           </div>

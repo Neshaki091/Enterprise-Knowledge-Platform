@@ -109,6 +109,39 @@ def main() -> None:
             }
         )
 
+        # Kiểm tra SSRF Guard trên endpoint gắn link MCP (/api/v1/agent/probe-url)
+        ssrf_response = client.post(
+            api_url(base_url, "/api/v1/agent/probe-url"),
+            headers={**auth_headers(token_a), "Content-Type": "application/json"},
+            json={"server_url": "http://169.254.169.254/latest/meta-data"},
+        )
+        checks.append(
+            {
+                "name": "MCP probe-url chặn SSRF (169.254.169.254)",
+                "http_status": ssrf_response.status_code,
+                "pass": ssrf_response.status_code == 400,
+            }
+        )
+
+        # Kiểm tra Fail-Closed khi truyền mcp_server_ids không thuộc Tenant A
+        fake_mcp_response = client.post(
+            api_url(base_url, "/api/v1/chat/query"),
+            headers={**auth_headers(token_a), "Content-Type": "application/json"},
+            json={
+                "query": "Kiểm tra IDOR MCP",
+                "mode": "mock",
+                "effort": "fast",
+                "mcp_server_ids": ["00000000-0000-4000-8000-000000009999"],
+            },
+        )
+        checks.append(
+            {
+                "name": "Chặn sử dụng mcp_server_ids lạ / chéo tenant (404)",
+                "http_status": fake_mcp_response.status_code,
+                "pass": fake_mcp_response.status_code == 404,
+            }
+        )
+
     print(json.dumps(checks, ensure_ascii=False, indent=2))
     failed = [item for item in checks if not item["pass"]]
     if failed:

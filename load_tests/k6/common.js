@@ -15,6 +15,7 @@ export const EMPLOYEES = (config.tenants && config.tenants.a && config.tenants.a
 export const OWNER = (config.tenants && config.tenants.a && config.tenants.a.owner) || null;
 export const TENANT_B = config.tenants && config.tenants.b ? config.tenants.b : null;
 export const CHAT_MODE = __ENV.CHAT_MODE || "mock";
+export const CHAT_EFFORT = __ENV.CHAT_EFFORT || "fast"; // fast | high | mixed
 export const CHAT_STREAM = (__ENV.CHAT_STREAM || "false") === "true";
 
 export const serverErrors = new Counter("server_errors");
@@ -174,9 +175,11 @@ export function workspaceOnce(current) {
 export function chatOnce(current) {
   const query = pick(QUERIES);
   const path = CHAT_STREAM ? "/api/v1/chat/stream" : "/api/v1/chat/query";
+  const effort =
+    CHAT_EFFORT === "mixed" ? (Math.random() < 0.15 ? "high" : "fast") : CHAT_EFFORT;
   const response = http.post(
     `${BASE_URL}${path}`,
-    JSON.stringify({ query, top_k: 3, mode: CHAT_MODE }),
+    JSON.stringify({ query, top_k: 3, mode: CHAT_MODE, effort }),
     {
       headers: { ...authHeaders(current), "Content-Type": "application/json" },
       tags: { endpoint: CHAT_STREAM ? "chat_stream" : "chat_query" },

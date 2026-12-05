@@ -104,6 +104,7 @@ load_tests/.runtime/
 load_tests/fixtures/generated/
 load_tests/reports/*.json
 load_tests/reports/*.csv
+load_tests/reports/*.md
 !load_tests/reports/.gitkeep
 load_tests/dataset/
 

@@ -202,6 +202,7 @@ export interface ChatFeedbackResponse {
 }
 
 export type ChatMode = "hybrid" | "real" | "retrieval_only";
+export type ChatEffort = "fast" | "high";
 
 export interface ChatQueryRequest {
   query: string;
@@ -209,6 +210,10 @@ export interface ChatQueryRequest {
   max_context_tokens?: number;
   department_id?: string | null;
   mode?: ChatMode;
+  effort?: ChatEffort;
+  max_steps?: number;
+  mcp_servers?: AdHocMCPServerLink[];
+  mcp_server_ids?: string[];
   /** ID phiên do client giữ để nạp lại lịch sử và session memory. */
   session_id?: string;
 }
@@ -446,4 +451,67 @@ export interface ExternalDBQueryResult {
   connector_name: string;
   row_count: number;
   rows: Record<string, unknown>[];
+}
+
+export interface AdHocMCPServerLink {
+  name: string;
+  url: string;
+  auth_token?: string | null;
+}
+
+export interface ExternalMCPServerCreate {
+  name: string;
+  server_url: string;
+  auth_token?: string | null;
+  tenant_secret?: string | null;
+  description?: string | null;
+}
+
+export interface ExternalMCPServerResponse {
+  id: string;
+  tenant_id: string;
+  name: string;
+  server_url: string;
+  auth_masked: string;
+  uses_tenant_secret: boolean;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ExternalMCPProbeResponse {
+  reachable: boolean;
+  server_url: string;
+  protocol_version: string | null;
+  tools_count: number;
+  tools: McpToolDefinition[];
+  error: string | null;
+}
+
+export interface AgentLoopState {
+  step: number;
+  context: Record<string, unknown>;
+  plan: string[];
+  task: string;
+  pretask_result: string | null;
+  tool_list: Array<McpToolDefinition & { server?: string; read_only?: boolean }>;
+  status: string;
+  tool_calls?: Array<{ server: string; name: string; arguments: Record<string, unknown> }>;
+}
+
+export interface AgentQueryRequest {
+  query: string;
+  mode?: "mock" | "real" | "hybrid";
+  effort?: ChatEffort;
+  max_steps?: number;
+  mcp_servers?: AdHocMCPServerLink[];
+  mcp_server_ids?: string[];
+  github_repo?: string | null;
+}
+
+export interface AgentDoneEvent {
+  status: string;
+  steps_executed: number;
+  tokens_used: number;
+  answer: string;
 }

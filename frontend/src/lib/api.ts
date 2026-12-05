@@ -2,6 +2,7 @@
 
 import { downloadFile, request } from "./api-client";
 import type {
+  AdHocMCPServerLink,
   ApiVersionResponse,
   BusinessAdminDashboard,
   ChatAttachment,
@@ -20,6 +21,9 @@ import type {
   ExternalDBConnectorResponse,
   ExternalDBTokenRequest,
   ExternalDBTokenResponse,
+  ExternalMCPProbeResponse,
+  ExternalMCPServerCreate,
+  ExternalMCPServerResponse,
   HealthResponse,
   McpJsonRpcResponse,
   MemberResponse,
@@ -254,3 +258,26 @@ export const mcpApi = {
       body: { jsonrpc: "2.0", id: Date.now(), method, params },
     }),
 };
+
+export const agentApi = {
+  listMcpServers: (): Promise<ExternalMCPServerResponse[]> =>
+    request<ExternalMCPServerResponse[]>("/api/v1/agent/mcp-servers"),
+  createMcpServer: (payload: ExternalMCPServerCreate): Promise<ExternalMCPServerResponse> =>
+    request<ExternalMCPServerResponse>("/api/v1/agent/mcp-servers", { method: "POST", body: payload }),
+  deleteMcpServer: (serverId: string): Promise<{ deleted: boolean; server_id: string }> =>
+    request<{ deleted: boolean; server_id: string }>(`/api/v1/agent/mcp-servers/${serverId}`, {
+      method: "DELETE",
+    }),
+  pingMcpServer: (serverId: string, tenantSecret?: string): Promise<ExternalMCPProbeResponse> =>
+    request<ExternalMCPProbeResponse>(
+      withQuery(`/api/v1/agent/mcp-servers/${serverId}/ping`, { tenant_secret: tenantSecret }),
+      { method: "POST" },
+    ),
+  probeUrl: (serverUrl: string, authToken?: string): Promise<ExternalMCPProbeResponse> =>
+    request<ExternalMCPProbeResponse>("/api/v1/agent/probe-url", {
+      method: "POST",
+      body: { server_url: serverUrl, auth_token: authToken || null },
+    }),
+};
+
+export type { AdHocMCPServerLink };

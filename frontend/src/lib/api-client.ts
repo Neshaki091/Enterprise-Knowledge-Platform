@@ -7,6 +7,9 @@
  */
 
 import type {
+  AgentDoneEvent,
+  AgentLoopState,
+  AgentQueryRequest,
   ChatCitation,
   ChatQueryRequest,
   ChatStreamDone,
@@ -193,7 +196,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return JSON.parse(text) as T;
 }
 
-type SseCallback = (payload: unknown) => void;
+type SseCallback = (payload: unknown, eventName?: string) => void;
 
 async function consumeSse(response: Response, onEvent: SseCallback, signal?: AbortSignal): Promise<void> {
   if (!response.body) {
@@ -204,17 +207,23 @@ async function consumeSse(response: Response, onEvent: SseCallback, signal?: Abo
   let buffer = "";
 
   const handleBlock = (block: string): void => {
-    const dataLines = block
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart());
+    const lines = block.split("\n");
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
     if (dataLines.length === 0) return;
     const jsonText = dataLines.join("\n").trim();
     if (!jsonText) return;
     try {
-      onEvent(JSON.parse(jsonText) as unknown);
+      onEvent(JSON.parse(jsonText) as unknown, eventName);
     } catch {
-      onEvent({ type: "raw", content: jsonText });
+      onEvent({ type: "raw", content: jsonText }, eventName);
     }
   };
 
@@ -241,13 +250,15 @@ async function consumeSse(response: Response, onEvent: SseCallback, signal?: Abo
 export interface ChatStreamCallbacks {
   onChunks?: (chunks: SearchResultItem[], stats: CompressionStats) => void;
   onCitations?: (citations: ChatCitation[]) => void;
+  onAgentStep?: (stepState: AgentLoopState) => void;
   onToken?: (token: string) => void;
   onDone?: (done: ChatStreamDone) => void;
+  onAgentDone?: (done: AgentDoneEvent) => void;
   onError?: (message: string) => void;
   onRaw?: (payload: unknown) => void;
 }
 
-/** Đọc luồng POST /api/v1/chat/stream bằng fetch + ReadableStream (EventSource không gửi được header). */
+/** Đọc luồng POST /api/v1/chat/stream (hỗ trợ cả RAG Fast 1 bước lẫn Agent Loop Fast/High). */
 export async function streamChat(
   payload: ChatQueryRequest,
   callbacks: ChatStreamCallbacks,
@@ -263,11 +274,30 @@ export async function streamChat(
 
   await consumeSse(
     response,
-    (raw) => {
+    (raw, eventName = "message") => {
       if (!isRecord(raw)) {
         callbacks.onRaw?.(raw);
         return;
       }
+      if (eventName === "agent_step") {
+        callbacks.onAgentStep?.(raw as unknown as AgentLoopState);
+        return;
+      }
+      if (eventName === "token" && typeof raw.text === "string") {
+        callbacks.onToken?.(raw.text);
+        return;
+      }
+      if (eventName === "done") {
+        callbacks.onAgentDone?.(raw as unknown as AgentDoneEvent);
+        return;
+      }
+      if (eventName === "error") {
+        callbacks.onError?.(
+          typeof raw.detail === "string" ? raw.detail : "Luồng Agent gặp lỗi không xác định",
+        );
+        return;
+      }
+
       const type = typeof raw.type === "string" ? raw.type : "";
       if (type === "chunks" && Array.isArray(raw.data)) {
         const stats = isRecord(raw.compression_stats) ? (raw.compression_stats as CompressionStats) : {};
@@ -302,6 +332,89 @@ export async function openSseStream(
   });
   if (!response.ok) throw await toApiError(response);
   await consumeSse(response, onEvent, signal);
+}
+
+export interface AgentStreamCallbacks {
+  onStep?: (stepState: AgentLoopState) => void;
+  onToolResult?: (result: { server: string; name: string; ok: boolean; blocked: boolean; observation: string }) => void;
+  onToken?: (text: string) => void;
+  onDone?: (done: AgentDoneEvent) => void;
+  onError?: (message: string) => void;
+}
+
+/** Đọc luồng POST /api/v1/agent/stream theo named SSE event (`agent_step`, `tool_result`, `token`, `done`). */
+export async function streamAgent(
+  payload: AgentQueryRequest,
+  callbacks: AgentStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetchWithAuth("/api/v1/agent/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!response.ok) throw await toApiError(response);
+  if (!response.body) {
+    throw new ApiError(500, "Trình duyệt không hỗ trợ đọc luồng dữ liệu (ReadableStream)");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const handleNamedBlock = (block: string): void => {
+    const lines = block.split("\n");
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    if (!isRecord(parsed)) return;
+
+    if (eventName === "agent_step") {
+      callbacks.onStep?.(parsed as unknown as AgentLoopState);
+    } else if (eventName === "tool_result") {
+      callbacks.onToolResult?.(parsed as { server: string; name: string; ok: boolean; blocked: boolean; observation: string });
+    } else if (eventName === "token" && typeof parsed.text === "string") {
+      callbacks.onToken?.(parsed.text);
+    } else if (eventName === "done") {
+      callbacks.onDone?.(parsed as unknown as AgentDoneEvent);
+    } else if (eventName === "error") {
+      const msg = typeof parsed.detail === "string" ? parsed.detail : "AI Agent gặp lỗi khi chạy vòng lặp";
+      callbacks.onError?.(msg);
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (signal?.aborted) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        handleNamedBlock(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf("\n\n");
+      }
+    }
+    const tail = `${buffer}${decoder.decode()}`.trim();
+    if (tail) handleNamedBlock(tail);
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /** Tải file có xác thực (ndjson/JSON/CSV) và kích hoạt download của trình duyệt. */

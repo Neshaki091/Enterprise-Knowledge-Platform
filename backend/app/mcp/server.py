@@ -15,6 +15,7 @@ from app.core.context import TenantContext
 from app.core.access import allowed_department_ids
 from app.core.version import APP_VERSION
 from app.schemas.search import SearchRequest
+from app.services.context_filter import ContextFilterPipeline
 from app.services.search_service import SearchService
 from app.services.document_service import DocumentService
 from app.services.external_db_service import ExternalDBService
@@ -185,17 +186,30 @@ class MCPServer:
                     allowed_department_ids=department_scope,
                 )
 
-                formatted_chunks = []
-                for idx, r in enumerate(search_res.results, start=1):
-                    formatted_chunks.append(
-                        f"[{idx}] Tài liệu: '{r.document_title}' | Phân mục: '{r.heading or 'Tổng quát'}' "
-                        f"(RRF Score: {r.rrf_score})\n{r.parent_content}\n"
+                if search_res.results:
+                    filtered_text, f_stats = ContextFilterPipeline.filter_and_compress(
+                        query=query_str,
+                        candidates=search_res.results,
+                        max_chunks=min(top_k, 4),
+                        max_context_tokens=550,
                     )
-
-                text_output = (
-                    f"Tìm thấy {search_res.total_found} đoạn trích dẫn liên quan cho truy vấn '{query_str}':\n\n"
-                    + "\n---\n".join(formatted_chunks)
-                ) if formatted_chunks else f"Không tìm thấy thông tin nào phù hợp cho câu hỏi: '{query_str}'"
+                    if filtered_text:
+                        text_output = (
+                            f"Tìm thấy {search_res.total_found} đoạn trích dẫn cho '{query_str}' "
+                            f"(đã nén {f_stats['savings_percent']}% còn {f_stats['compressed_tokens']} tok):\n\n"
+                            + filtered_text
+                        )
+                    else:
+                        fallback_chunks = [
+                            f"[{idx}] {r.document_title}: {ContextFilterPipeline.compress_plain_text(query_str, r.parent_content, max_tokens=200)}"
+                            for idx, r in enumerate(search_res.results[:2], start=1)
+                        ]
+                        text_output = (
+                            f"Tìm thấy {search_res.total_found} đoạn trích dẫn cho '{query_str}':\n\n"
+                            + "\n---\n".join(fallback_chunks)
+                        )
+                else:
+                    text_output = f"Không tìm thấy thông tin nào phù hợp cho câu hỏi: '{query_str}'"
 
                 return JsonRpcResponse.success(req_id, {
                     "content": [

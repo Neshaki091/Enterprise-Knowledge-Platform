@@ -11,16 +11,19 @@ import zlib
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.agent.orchestrator import AgentOrchestrator
+from app.api.v1.endpoints.agent import _acquire_agent_slot, _release_agent_slot
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.context import get_current_tenant_context, TenantContext
 from app.models.feedback import ChatFeedback
 from app.models.chat_history import ChatTurn
+from app.schemas.agent import AgentQueryRequest
 from app.schemas.chat import (
     ChatAttachmentListResponse,
     ChatAttachmentResponse,
@@ -54,46 +57,125 @@ async def query_knowledge_base(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Quy trình xử lý RAG hoàn chỉnh:
-    - Kiểm soát hạn mức 30 RPM / 16K TPM qua Token Bucket in-memory.
-    - Tìm kiếm lai (FAISS mmap + FTS).
-    - Lọc ngữ cảnh 3 tầng giảm 70% token.
-    - Sinh câu trả lời có trích dẫn nguồn minh bạch.
+    Quy trình hỏi đáp hợp nhất (`effort = fast | high`):
+    - `fast` (không gắn link MCP ngoài): RAG 1 bước (1 RPM) + Hybrid Search + ContextFilter 3 tầng + SessionMemory.
+    - `fast` (có gắn link MCP ngoài) hoặc `high`: ReAct Agent Loop (`<= 2` hoặc `<= 5` bước) kết hợp MCP links & Database MCP.
     """
-    return await ChatService.process_query(db, context, request)
+    use_agent = (
+        request.effort == "high"
+        or bool(request.mcp_servers)
+        or bool(request.mcp_server_ids)
+    )
+    if not use_agent:
+        return await ChatService.process_query(db, context, request)
+
+    await _acquire_agent_slot()
+    try:
+        agent_req = AgentQueryRequest(
+            query=request.query,
+            mode="hybrid" if request.mode == "retrieval_only" else request.mode,
+            effort=request.effort,
+            max_steps=request.max_steps,
+            mcp_servers=request.mcp_servers,
+            mcp_server_ids=request.mcp_server_ids,
+        )
+        agent_res = await AgentOrchestrator.run(request=agent_req, db=db, context=context)
+        return ChatQueryResponse(
+            answer=agent_res.answer,
+            query=request.query,
+            session_id=request.session_id or uuid.uuid4(),
+            retrieved_chunks=[],
+            citations=[],
+            attachment_sources=[],
+            tokens_used=agent_res.tokens_used,
+            compression_stats={
+                "effort": request.effort,
+                "steps_executed": agent_res.steps_executed,
+                "agent_status": agent_res.status,
+                "trace": [s.model_dump(mode="json") for s in agent_res.trace],
+            },
+            mode=f"agent_{request.effort}",
+        )
+    finally:
+        await _release_agent_slot()
 
 
 @router.post(
     "/stream",
-    summary="Truyền luồng câu trả lời thời gian thực qua Server-Sent Events (SSE)"
+    summary="Truyền luồng SSE hợp nhất (RAG 1 bước Fast hoặc Agent Loop MCP Fast/High)"
 )
 async def stream_chat_endpoint(
+    raw_request: Request,
     request: ChatQueryRequest,
     context: TenantContext = Depends(get_current_tenant_context),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Truyền luồng SSE với TTFT < 1.5 giây:
-    - Event 1: 'citations' - Danh sách tài liệu và phân đoạn tham chiếu.
-    - Event 2: 'token' - Từng từ của câu trả lời.
-    - Event 3: 'done' - Tỷ lệ nén và hoàn tất.
+    Luồng SSE hợp nhất theo `effort`:
+    - `fast` + không gắn MCP ngoài: 1-step deterministic RAG (`1 RPM`, `chunks` -> `citations` -> `token*` -> `done`).
+    - `high` hoặc có gắn MCP ngoài: Agent Loop (`agent_step` -> `tool_call` -> `tool_result` -> `token` -> `done`).
     """
-    # Kiểm tra quota trước khi mở stream để trả đúng HTTP 429 + Retry-After
-    reserved_tokens = await StreamingChatService.reserve_quota(db, context, request)
-    generator = StreamingChatService.stream_response(
-        db,
-        context,
-        request,
-        reserved_tokens=reserved_tokens,
+    use_agent = (
+        request.effort == "high"
+        or bool(request.mcp_servers)
+        or bool(request.mcp_server_ids)
     )
+    if not use_agent:
+        reserved_tokens = await StreamingChatService.reserve_quota(db, context, request)
+        generator = StreamingChatService.stream_response(
+            db,
+            context,
+            request,
+            reserved_tokens=reserved_tokens,
+        )
+        return StreamingResponse(
+            generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no"
+            }
+        )
+
+    await _acquire_agent_slot()
+
+    async def agent_event_generator():
+        try:
+            agent_req = AgentQueryRequest(
+                query=request.query,
+                mode="hybrid" if request.mode == "retrieval_only" else request.mode,
+                effort=request.effort,
+                max_steps=request.max_steps,
+                mcp_servers=request.mcp_servers,
+                mcp_server_ids=request.mcp_server_ids,
+            )
+            async for evt in AgentOrchestrator.run_stream(
+                request=agent_req,
+                db=db,
+                context=context,
+                is_disconnected=raw_request.is_disconnected,
+            ):
+                event_name = evt["event"]
+                payload = json.dumps(evt["data"], ensure_ascii=False)
+                yield f"event: {event_name}\ndata: {payload}\n\n"
+        except HTTPException as exc:
+            err_payload = json.dumps(
+                {"status_code": exc.status_code, "detail": exc.detail},
+                ensure_ascii=False,
+            )
+            yield f"event: error\ndata: {err_payload}\n\n"
+        finally:
+            await _release_agent_slot()
+
     return StreamingResponse(
-        generator,
+        agent_event_generator(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"
-        }
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

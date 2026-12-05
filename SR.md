@@ -3,8 +3,8 @@
 **Sản phẩm:** Enterprise AI Knowledge Platform (SaaS Multi-tenant)  
 **Khách hàng giả lập:** ABC Technology (Tập đoàn công nghệ quy mô 300 - 1.500 nhân viên)  
 **Hạ tầng triển khai mục tiêu:** Google Cloud Platform (GCP) Always Free `e2-micro` (1.0 GB RAM, 2 vCPU shared, ổ đĩa 50GB) + Swapfile 4GB.  
-**Phiên bản:** 2.1 (Ultra-Lean Architecture, FAISS mmap, Context Filtering & Dual-Phase Roadmap)  
-**Ngày cập nhật:** 2026-11-23  
+**Phiên bản:** 2.2 (Ultra-Lean Architecture, FAISS mmap, Context Filtering, Dual-Phase Roadmap & AI Agent Loop MCP)  
+**Ngày cập nhật:** 2026-12-05  
 **Trạng thái:** Baseline Approved  
 **Tác giả:** System Architect & Lead BA  
 
@@ -175,6 +175,27 @@ Khách hàng muốn sở hữu một **Enterprise AI Knowledge Platform** dạng
 
 ---
 
+### Phân hệ 6: AI Agent Loop & Kết nối MCP Đa nguồn (GitHub MCP & Database MCP)
+
+#### SR-018: AI Agent Loop (ReAct / Tool-Calling Orchestrator Thuần Python)
+- **Priority:** P1 | **Stakeholder:** AI Engineer, Employee, Developer | **Status:** Approved
+- **Nội dung:**
+  1. Xây dựng vòng lặp **AI Agent (ReAct / Tool-Calling)** thuần Python `asyncio` + `httpx` (không dùng framework nặng như LangChain/CrewAI để giữ trần RAM 1.0 GB): `Thought/Plan ➔ Select MCP Tool ➔ Execute ➔ Observe Result ➔ Iterate ➔ Final Answer`.
+  2. **Giới hạn an toàn (Bounded Loop):** Áp dụng `MAX_AGENT_STEPS <= 5`, `MAX_TOOL_CALLS_PER_STEP <= 3`, timeout mỗi tool `15s`; tự động dừng an toàn và tổng hợp dữ liệu đã có nếu chạm ngưỡng bước.
+  3. **Kiểm soát Quota từng vòng:** Mọi lượt gọi LLM trong Agent Loop đều đi qua `QuotaManager` (`acquire()` / `reconcile_tokens()` / `charge_tokens()`) để tuân thủ hạn mức `30 RPM / 16K TPM`.
+  4. **SSE Observability:** Stream trực tiếp từng sự kiện trung gian (`agent_step`, `tool_call`, `tool_result`) trước khi stream `token` câu trả lời cuối cùng.
+- **Nghiệm thu:** Agent tự chọn đúng chuỗi tool (1–5 bước), không rơi vào vòng lặp vô hạn, hiển thị trace tool calls rõ ràng qua SSE và không làm tăng RAM nền vượt ngưỡng.
+
+#### SR-019: Tích hợp GitHub MCP & Database MCP (Read-Only, Tenant-Scoped)
+- **Priority:** P1 | **Stakeholder:** Developer, Knowledge Manager, Security Officer | **Status:** Approved
+- **Nội dung:**
+  1. **Database MCP Client:** Kết nối chuẩn JSON-RPC 2.0 (`initialize` ➔ `tools/list` ➔ `tools/call`) tới `MCPServer` nội bộ (`search_knowledge_base`, `get_document_context`, `list_enterprise_db_connectors`, `query_enterprise_db`) với `ExternalDBService` Zero-Knowledge (`AES-256-GCM` + `db_jwt` + SQL AST Guard chỉ `SELECT`, `allowed_tables`, cap 50 dòng, timeout 15s).
+  2. **External MCP Server Links (Gắn Link MCP ngoài - GitHub, Jira, Custom...):** Cho phép người dùng gắn trực tiếp đường link HTTP/HTTPS của bất kỳ MCP Server nào (ad-hoc trong phiên chat hoặc lưu theo Tenant trong `external_mcp_servers` có `FORCE RLS` & token mã hóa `AES-256-GCM`), tự động kiểm tra SSRF (`SEC-008`), khám phá `tools/list` qua JSON-RPC 2.0 và giữ chế độ mặc định **Read-Only** (mọi tool ghi đòi `write_approval_token` dùng một lần từ Human-in-the-Loop).
+  3. **Chống Indirect Prompt Injection:** Bọc mọi kết quả trả về từ GitHub MCP và Database MCP vào thẻ quan sát tách biệt (untrusted data), không cho phép nội dung từ repo/DB ghi đè System Prompt.
+- **Nghiệm thu:** Agent trả lời được câu hỏi liên hệ giữa tài liệu/code trên GitHub và dữ liệu thực tế trong Database qua MCP; từ chối truy vấn bảng ngoài `allowed_tables`, chặn câu lệnh ghi SQL/GitHub không được phép, và không rò rỉ token/secret ra log.
+
+---
+
 ## 3. Phase 2: Synthetic User Simulation (10.000 Virtual Users) & Vận hành
 
 #### SR-015: Kiến trúc Mô phỏng 10.000 Virtual Users (k6 Client)
@@ -219,6 +240,7 @@ Khách hàng muốn sở hữu một **Enterprise AI Knowledge Platform** dạng
   - *Module 6:* Hierarchical RBAC, ABAC & Document-Level ACL.
   - *Module 7:* Three-Tier Dashboards & Streaming SSE API.
   - *Module 8:* Đóng gói Docker, Cấu hình GCP e2-micro (Swap 4GB) & Deploy Production.
+  - *Module 9 (AI Agent Track):* Tự code ReAct Agent Loop (`asyncio`), MCP Client (JSON-RPC 2.0) kết nối **GitHub MCP** & **Database MCP**, Bounded Guardrails (`MAX_AGENT_STEPS`), Prompt Injection Defense & SSE Step Streaming.
   - *Phase 2:* Synthetic User Simulation 10.000 VUs, Load Testing, Pentest & Vận hành 2 tháng.
 
 ---
@@ -231,3 +253,4 @@ Khách hàng muốn sở hữu một **Enterprise AI Knowledge Platform** dạng
 | **1.1** | 2026-11-22 | Solution Architect | Bổ sung phạm vi Multi-business và 3-tier Dashboards. | Superseded |
 | **2.0** | 2026-11-23 | Enterprise Architect | Tái cấu trúc chuẩn hóa toàn diện; tách Phase 1 và Phase 2; chuẩn hóa Gemma 4 26B. | Superseded |
 | **2.1** | 2026-11-23 | Enterprise Architect | Cập nhật toàn bộ kiến trúc Ultra-Lean: Tinh chỉnh cho **GCP Always Free e2-micro (1.0 GB RAM / 50GB Disk)**; quy mô chuẩn hóa **25.000 tài liệu**; áp dụng mô hình **Zero Raw Storage**; thay thế vector store bằng **FAISS mmap**; bổ sung **Hierarchical Chunking (Parent-Child)** và **Context Filtering & Compression Pipeline**; áp dụng phương pháp tự tay code đồng hành. | **Baseline Approved** |
+| **2.2** | 2026-12-05 | Enterprise Architect | Bổ sung **Phân hệ 6 (SR-018, SR-019)** và **Module 9 (AI Agent Track)**: Kiến trúc AI Agent Loop (ReAct thuần Python `asyncio`, giới hạn vòng lặp & QuotaManager từng bước) kết nối **GitHub MCP** và **Database MCP** theo chuẩn Read-Only, Tenant-Scoped & Zero-Knowledge. | **Baseline Approved** |

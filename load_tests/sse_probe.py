@@ -84,6 +84,7 @@ def main() -> None:
     parser.add_argument("--interval", type=int, default=2)
     parser.add_argument("--query", default="Chính sách nghỉ phép của nhân viên là gì?")
     parser.add_argument("--chat-mode", default="mock")
+    parser.add_argument("--effort", choices=["fast", "high"], default="fast")
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
 
@@ -103,7 +104,7 @@ def main() -> None:
     else:
         url = api_url(base_url, "/api/v1/chat/stream")
         method = "POST"
-        body = {"query": args.query, "top_k": 3, "mode": args.chat_mode}
+        body = {"query": args.query, "top_k": 3, "mode": args.chat_mode, "effort": args.effort}
         headers = {**headers, "Content-Type": "application/json"}
 
     client_timeout = httpx.Timeout(10.0, read=None)
@@ -119,6 +120,7 @@ def main() -> None:
 
     payload = {
         "mode": args.mode,
+        "effort": args.effort if args.mode == "chat" else None,
         "base_url": base_url,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         **result,

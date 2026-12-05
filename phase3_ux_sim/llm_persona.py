@@ -364,11 +364,17 @@ def _pick_random_fallback_action(
             "feedback_rating": None,
             "reasoning": "Người dùng chọn xem danh mục hoặc kết thúc phiên tự nhiên.",
         }
+    effort = (
+        random.choices(["fast", "high"], weights=[0.85, 0.15])[0]
+        if picked in ("chat_stream", "chat_query") and remaining_llm_queries >= 3
+        else "fast"
+    )
     return {
         "action": picked,
+        "effort": effort,
         "query": chosen_query,
         "feedback_rating": None,
-        "reasoning": f"Người dùng chọn ngẫu nhiên thao tác {picked} theo nhu cầu công việc.",
+        "reasoning": f"Người dùng chọn ngẫu nhiên thao tác {picked} (effort={effort}) theo nhu cầu công việc.",
     }
 
 
@@ -415,9 +421,10 @@ async def decide_next_action_via_llm(
         f"- Câu trả lời gần nhất bạn vừa đọc từ AI:\n{(last_llm_reply or '(chưa có)')[:800]}\n"
         f"- Trạng thái HTTP bước trước: {last_http_status or 200}\n\n"
         "Lưu ý: Người dùng thật không phải lúc nào cũng hỏi AI; họ có thể chỉ xem danh sách tài liệu, "
-        "tìm kiếm hybrid hoặc thoát sớm.\n"
+        "tìm kiếm hybrid hoặc thoát sớm. Với câu hỏi RAG, mặc định effort='fast' (ít vòng), "
+        "chỉ dùng effort='high' (nhiều vòng) khi câu hỏi phức tạp cần suy luận đa bước.\n"
         f"Chọn ngẫu nhiên MỘT hành động hợp lý nhất trong: {allowed_list}.\n"
-        "Trả về DUY NHẤT 1 JSON object gồm keys: action, query (string hoặc null), "
+        "Trả về DUY NHẤT 1 JSON object gồm keys: action, effort ('fast' | 'high'), query (string hoặc null), "
         "feedback_rating ('THUMBS_UP' | 'THUMBS_DOWN' | null), reasoning (ngắn gọn tiếng Việt)."
     )
 
@@ -437,8 +444,12 @@ async def decide_next_action_via_llm(
     try:
         parsed = _extract_json_block(raw)
         if isinstance(parsed, dict) and parsed.get("action") in allowed_set:
+            chosen_effort = parsed.get("effort")
+            if chosen_effort not in ("fast", "high") or remaining_llm_queries < 3:
+                chosen_effort = "fast"
             return {
                 "action": parsed["action"],
+                "effort": chosen_effort,
                 "query": parsed.get("query") or default_action["query"],
                 "feedback_rating": parsed.get("feedback_rating"),
                 "reasoning": str(parsed.get("reasoning") or "LLM quyết định ngẫu nhiên theo ngữ cảnh đọc thật.")[:250],

@@ -348,3 +348,73 @@ class ContextFilterPipeline:
             total_input_candidates=len(candidates),
             max_context_tokens=cap_tokens,
         )
+
+    @classmethod
+    def compress_plain_text(
+        cls,
+        query: str,
+        raw_text: str,
+        max_tokens: int = 450,
+    ) -> str:
+        """
+        Nén kết quả văn bản từ MCP tool (GitHub / External MCP / Database MCP) bằng bộ lọc câu trọng tâm.
+        Nếu văn bản đã gọn dưới ngân sách token thì giữ nguyên; ngược lại khử trùng lặp và giữ câu khớp query.
+        """
+        cleaned_raw = (raw_text or "").strip()
+        if not cleaned_raw or estimate_tokens(cleaned_raw) <= max_tokens:
+            return cleaned_raw
+
+        # Giữ nguyên cấu trúc nếu là JSON ngắn hoặc danh sách có cấu trúc cần đọc nguyên vẹn dưới ngưỡng ký tự
+        if cleaned_raw.startswith(("{", "[")) and len(cleaned_raw) <= max_tokens * 4:
+            return cleaned_raw
+
+        raw_sentences = re.split(r"(?<=[.!?])\s+|\n+", cleaned_raw)
+        seen: set[str] = set()
+        unique_sentences: List[str] = []
+        for s in raw_sentences:
+            c = _clean_sentence_markdown(s)
+            if not c:
+                continue
+            norm = _normalize_text(c)
+            if not norm or norm in seen:
+                continue
+            seen.add(norm)
+            unique_sentences.append(c)
+
+        if not unique_sentences:
+            return _truncate_to_token_budget(cleaned_raw, max_tokens)
+
+        query_words, query_bigrams, is_quant_query = _extract_keywords_and_bigrams(query)
+        scored: List[Tuple[int, str, float]] = []
+        for idx, s in enumerate(unique_sentences):
+            s_score, direct = cls._score_sentence(
+                sentence=s,
+                query_words=query_words,
+                query_bigrams=query_bigrams,
+                is_quant_query=is_quant_query,
+                child_norm="",
+                heading_norm="",
+            )
+            if idx == 0:
+                s_score += 0.5
+            if direct:
+                s_score += 2.0
+            scored.append((idx, s, s_score))
+
+        ranked = sorted(scored, key=lambda x: (-x[2], x[0]))
+        picked: List[Tuple[int, str]] = []
+        remaining = max(60, max_tokens)
+        for idx, s, _ in ranked:
+            tok = estimate_tokens(s) + 2
+            if tok <= remaining:
+                picked.append((idx, s))
+                remaining -= tok
+            elif not picked:
+                picked.append((idx, _truncate_to_token_budget(s, remaining)))
+                break
+
+        picked.sort(key=lambda x: x[0])
+        compressed = "\n".join(s for _, s in picked)
+        if len(picked) < len(unique_sentences):
+            compressed += "\n...[filtered]"
+        return compressed
