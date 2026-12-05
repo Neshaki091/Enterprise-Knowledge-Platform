@@ -213,7 +213,7 @@ async def run_benchmark(args: argparse.Namespace) -> Dict[str, Any]:
 
         client_cm = httpx.AsyncClient(transport=httpx.ASGITransport(app=fastapi_app), base_url="http://eval-local", timeout=60.0)
     else:
-        client_cm = httpx.AsyncClient(base_url=args.target_url.rstrip("/"), timeout=60.0, trust_env=False)
+        client_cm = httpx.AsyncClient(base_url=args.target_url.rstrip("/"), timeout=180.0, trust_env=False)
 
     api_key = (os.getenv("GOOGLE_API_KEY_EVAL") or os.getenv("GOOGLE_API_KEY") or "").strip()
     judge_model = os.getenv("LLM_MODEL", "gemini-2.5-flash-lite")
