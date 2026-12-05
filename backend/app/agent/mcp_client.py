@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.context import TenantContext
+from app.core.version import APP_VERSION
 from app.core.http_client import acquire_http_client
 from app.mcp.server import MCPServer
 
@@ -40,6 +41,33 @@ logger = logging.getLogger(__name__)
 
 _REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _REF_PATTERN = re.compile(r"^[A-Za-z0-9_./-]+$")
+_GITHUB_WEB_HOSTS = {"github.com", "www.github.com"}
+_GITHUB_RESERVED_OWNERS = {
+    "about",
+    "apps",
+    "collections",
+    "enterprise",
+    "explore",
+    "features",
+    "issues",
+    "login",
+    "logout",
+    "marketplace",
+    "new",
+    "notifications",
+    "organizations",
+    "orgs",
+    "pricing",
+    "pulls",
+    "search",
+    "sessions",
+    "settings",
+    "signup",
+    "sponsors",
+    "topics",
+    "trending",
+    "users",
+}
 _CONSUMED_APPROVAL_JTIS: "OrderedDict[str, float]" = OrderedDict()
 _MAX_CONSUMED_JTIS = 2048
 
@@ -188,6 +216,42 @@ def _validate_github_path(path: str) -> str:
     return cleaned
 
 
+def parse_github_repo_url(url: str) -> Optional[str]:
+    """
+    Nhận diện URL GitHub repository dạng `https://github.com/<owner>/<repo>` (hỗ trợ `.git`, `/tree/...`)
+    để tự động điều hướng qua GitHub REST Adapter Read-Only mà không cần user dựng MCP Server riêng.
+    Trả về `None` nếu URL thuộc host khác (MCP Server HTTP JSON-RPC chuẩn hoặc `api.githubcopilot.com/mcp/`).
+    """
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if host not in _GITHUB_WEB_HOSTS:
+        return None
+    if parsed.query or parsed.fragment or "\\" in (parsed.path or ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="URL GitHub repository không được chứa query/fragment hoặc ký tự điều hướng.",
+        )
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if any(seg in {".", ".."} for seg in segments):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="URL GitHub repository không hợp lệ (phát hiện '..').",
+        )
+    if len(segments) < 2 or segments[0].lower() in _GITHUB_RESERVED_OWNERS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="URL GitHub phải trỏ đúng tới repository dạng https://github.com/<owner>/<repo>.",
+        )
+    repo_name = segments[1][:-4] if segments[1].endswith(".git") else segments[1]
+    try:
+        return _validate_github_repo(f"{segments[0]}/{repo_name}")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
 def _hash_arguments(arguments: Dict[str, Any]) -> str:
     canonical = json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -224,6 +288,17 @@ class MCPClient:
     """Client JSON-RPC 2.0 nhẹ giao tiếp Database MCP & bất kỳ MCP Server ngoài nào user gắn link."""
 
     PROTOCOL_VERSION = "2024-11-05"
+
+    @staticmethod
+    def _github_headers(github_pat: Optional[str] = None) -> Dict[str, str]:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": f"Enterprise-Knowledge-Platform-MCP/{APP_VERSION}",
+        }
+        if github_pat and github_pat.strip():
+            headers["Authorization"] = f"Bearer {github_pat.strip()}"
+        return headers
 
     @classmethod
     def create_write_approval_token(
@@ -298,8 +373,61 @@ class MCPClient:
         auth_token: Optional[str] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> Dict[str, Any]:
-        """Kiểm tra nhanh (`initialize` + `tools/list`) một link MCP Server do user dán vào."""
+        """Kiểm tra nhanh một link MCP Server (JSON-RPC) hoặc link GitHub repository (REST Read-Only)."""
         validated_url = await validate_external_mcp_url(url, allow_mock_bypass=(transport is not None))
+        github_repo = parse_github_repo_url(validated_url)
+        if github_repo:
+            try:
+                async with acquire_http_client(transport=transport) as client:
+                    repo_resp = await client.get(
+                        f"https://api.github.com/repos/{github_repo}",
+                        headers=cls._github_headers(auth_token),
+                        timeout=10.0,
+                        follow_redirects=False,
+                    )
+                    if repo_resp.status_code in (401, 403, 404):
+                        hint = (
+                            " (Nếu là repo Private hoặc chạm rate-limit, hãy nhập GitHub PAT vào ô Token)."
+                            if not auth_token
+                            else " (Kiểm tra lại link repo hoặc quyền đọc của GitHub PAT)."
+                        )
+                        return {
+                            "reachable": False,
+                            "server_url": validated_url,
+                            "protocol_version": f"github-rest-v3 ({github_repo})",
+                            "tools_count": 0,
+                            "tools": [],
+                            "error": f"GitHub HTTP {repo_resp.status_code}{hint}",
+                        }
+                    repo_resp.raise_for_status()
+                    repo_meta = repo_resp.json()
+                    default_branch = repo_meta.get("default_branch") or "main"
+                    tools = [
+                        {
+                            **t,
+                            "default_repo": github_repo,
+                            "description": f"{t['description']} (Repo: {github_repo}, nhánh {default_branch})",
+                        }
+                        for t in _GITHUB_BUILTIN_TOOLS
+                    ]
+                    return {
+                        "reachable": True,
+                        "server_url": validated_url,
+                        "protocol_version": f"github-rest-v3 ({github_repo}@{default_branch})",
+                        "tools_count": len(tools),
+                        "tools": tools,
+                        "error": None,
+                    }
+            except Exception as exc:
+                return {
+                    "reachable": False,
+                    "server_url": validated_url,
+                    "protocol_version": None,
+                    "tools_count": 0,
+                    "tools": [],
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+
         headers = {"Content-Type": "application/json"}
         if auth_token:
             headers["Authorization"] = f"Bearer {auth_token}"
@@ -380,7 +508,8 @@ class MCPClient:
                 }
             )
 
-        # 2. Toàn bộ link MCP Server ngoài mà user gắn vào (ad-hoc hoặc đã lưu trong DB)
+        # 2. Toàn bộ link MCP Server ngoài (hoặc link repo GitHub) mà user gắn vào
+        has_github_repo_link = False
         for srv in attached_servers or []:
             srv_name = str(srv.get("name") or "external_mcp")
             srv_url = str(srv.get("url") or "")
@@ -389,6 +518,23 @@ class MCPClient:
                 srv_url,
                 allow_mock_bypass=(transport is not None),
             )
+            parsed_repo = parse_github_repo_url(validated_url)
+            if parsed_repo:
+                has_github_repo_link = True
+                for item in _GITHUB_BUILTIN_TOOLS:
+                    tools.append(
+                        {
+                            "server": srv_name,
+                            "server_url": validated_url,
+                            "default_repo": parsed_repo,
+                            "name": item["name"],
+                            "description": f"{item['description']} (Repo mặc định: {parsed_repo})",
+                            "inputSchema": item.get("inputSchema", {}),
+                            "read_only": True,
+                        }
+                    )
+                continue
+
             remote_tools = await cls._list_remote_mcp_tools(
                 validated_url,
                 auth_token=srv_token,
@@ -407,8 +553,8 @@ class MCPClient:
                     }
                 )
 
-        # 3. Nếu user không gắn link GitHub MCP HTTP nhưng có truyền github_repo/github_pat -> bật Read-Only Adapter
-        has_github_link = any(
+        # 3. Nếu user không gắn link GitHub MCP/repo nhưng truyền github_repo/github_pat -> bật Read-Only Adapter
+        has_github_link = has_github_repo_link or any(
             str(s.get("name", "")).lower().startswith("github") for s in (attached_servers or [])
         )
         if not has_github_link and (github_pat or github_repo):
@@ -551,13 +697,22 @@ class MCPClient:
                 is_err = bool((rpc_res.get("result") or {}).get("isError", False))
                 return {"ok": not is_err, "blocked": False, "raw_text": text_out}
 
-            # Link MCP Server ngoài do user gắn vào
+            # Link MCP Server ngoài (hoặc link repo GitHub) do user gắn vào
             if server in server_map:
                 srv = server_map[server]
                 validated_url = await validate_external_mcp_url(
                     str(srv.get("url") or ""),
                     allow_mock_bypass=(transport is not None),
                 )
+                parsed_repo = parse_github_repo_url(validated_url)
+                if parsed_repo:
+                    return await cls._call_github_rest_adapter(
+                        tool_name,
+                        arguments,
+                        github_pat=srv.get("auth_token"),
+                        default_repo=parsed_repo,
+                        transport=transport,
+                    )
                 return await cls._call_remote_mcp_tool(
                     validated_url,
                     tool_name,
@@ -644,46 +799,83 @@ class MCPClient:
         default_repo: Optional[str] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> Dict[str, Any]:
-        """Adapter Read-Only tới GitHub REST API kèm validate nghiêm ngặt chống URL Path Traversal."""
-        headers = {
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        if github_pat:
-            headers["Authorization"] = f"Bearer {github_pat}"
-
+        """Adapter Read-Only tới GitHub REST API kèm fallback cây thư mục cho repo Public và kiểm tra chống Path Traversal."""
+        headers = cls._github_headers(github_pat)
         raw_repo = (arguments.get("repo") or default_repo or "").strip()
+
         async with acquire_http_client(transport=transport) as client:
             if tool_name == "github_search_code":
                 q = (arguments.get("query") or "").strip()
-                if raw_repo:
-                    safe_repo = _validate_github_repo(raw_repo)
-                    search_q = f"{q} repo:{safe_repo}"
-                else:
-                    search_q = q
-                resp = await client.get(
-                    "https://api.github.com/search/code",
+                safe_repo = _validate_github_repo(raw_repo) if raw_repo else None
+                if github_pat:
+                    search_q = f"{q} repo:{safe_repo}" if safe_repo else q
+                    resp = await client.get(
+                        "https://api.github.com/search/code",
+                        headers=headers,
+                        params={"q": search_q, "per_page": 5},
+                        timeout=12.0,
+                        follow_redirects=False,
+                    )
+                    if resp.status_code == 200:
+                        items = resp.json().get("items", [])[:5]
+                        summary = [f"- {it.get('path')} ({it.get('html_url', '')})" for it in items]
+                        text_out = "\n".join(summary) if summary else "Không tìm thấy kết quả code phù hợp."
+                        return {"ok": True, "blocked": False, "raw_text": text_out}
+                    if resp.status_code not in (401, 403) or not safe_repo:
+                        resp.raise_for_status()
+
+                if not safe_repo:
+                    return {
+                        "ok": False,
+                        "blocked": False,
+                        "raw_text": "Cần tên repo (owner/repo) hoặc GitHub PAT để tìm kiếm mã nguồn.",
+                    }
+
+                # Repo Public không cần PAT: dùng Git Trees API để tìm đúng đường dẫn file trong repo
+                tree_resp = await client.get(
+                    f"https://api.github.com/repos/{safe_repo}/git/trees/HEAD",
                     headers=headers,
-                    params={"q": search_q, "per_page": 5},
+                    params={"recursive": "1"},
                     timeout=12.0,
                     follow_redirects=False,
                 )
-                resp.raise_for_status()
-                items = resp.json().get("items", [])[:5]
-                summary = [f"- {it.get('path')} ({it.get('html_url', '')})" for it in items]
-                text_out = "\n".join(summary) if summary else "Không tìm thấy kết quả code phù hợp."
-                return {"ok": True, "blocked": False, "raw_text": text_out}
+                tree_resp.raise_for_status()
+                blobs = [
+                    str(it.get("path"))
+                    for it in tree_resp.json().get("tree", [])
+                    if it.get("type") == "blob" and it.get("path")
+                ]
+                tokens = [t for t in re.findall(r"[A-Za-z0-9_.-]+", q.lower()) if len(t) >= 2]
+                scored = sorted(
+                    ((sum(1 for tok in tokens if tok in p.lower()), -len(p), p) for p in blobs),
+                    reverse=True,
+                )
+                matched = [p for score, _, p in scored if score > 0][:10]
+                if not matched:
+                    matched = sorted(blobs, key=lambda p: (p.count("/"), len(p)))[:12]
+                lines = "\n".join(f"- {p}" for p in matched) if matched else "(Repo chưa có tệp nào)"
+                return {
+                    "ok": True,
+                    "blocked": False,
+                    "raw_text": (
+                        f"Các tệp liên quan trong repo {safe_repo} (Read-Only Tree):\n{lines}\n"
+                        f"Dùng github_get_file(repo='{safe_repo}', path='<đường dẫn>') để đọc nội dung chi tiết."
+                    ),
+                }
 
             if tool_name == "github_get_file":
                 safe_repo = _validate_github_repo(raw_repo)
                 safe_path = _validate_github_path(str(arguments.get("path") or ""))
-                ref = str(arguments.get("ref") or "main").strip()
-                if not _REF_PATTERN.match(ref) or ".." in ref:
-                    raise ValueError("Tham số 'ref' không hợp lệ.")
+                raw_ref = str(arguments.get("ref") or "").strip()
+                params: Dict[str, Any] = {}
+                if raw_ref:
+                    if not _REF_PATTERN.match(raw_ref) or ".." in raw_ref:
+                        raise ValueError("Tham số 'ref' không hợp lệ.")
+                    params["ref"] = raw_ref
                 resp = await client.get(
                     f"https://api.github.com/repos/{safe_repo}/contents/{safe_path}",
                     headers=headers,
-                    params={"ref": ref},
+                    params=params,
                     timeout=12.0,
                     follow_redirects=False,
                 )

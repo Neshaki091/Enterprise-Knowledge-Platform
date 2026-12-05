@@ -20,7 +20,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.mcp_client import validate_external_mcp_url
+from app.agent.mcp_client import parse_github_repo_url, validate_external_mcp_url
 from app.core.config import settings
 from app.models.external_mcp_server import ExternalMCPServer
 from app.schemas.agent import ExternalMCPServerCreate
@@ -100,6 +100,7 @@ class ExternalMCPService:
     ) -> ExternalMCPServer:
         """Validate URL chống SSRF rồi lưu đường link MCP Server ngoài cho Tenant."""
         clean_url = await validate_external_mcp_url(data.server_url, allow_mock_bypass=allow_mock_url)
+        parse_github_repo_url(clean_url)
 
         dup = (
             await db.execute(

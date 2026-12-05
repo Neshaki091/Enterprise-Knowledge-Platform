@@ -852,14 +852,14 @@ export function ChatPage() {
               />
               <Input
                 className="h-8 text-xs font-mono"
-                placeholder="Dán URL MCP Server (https://.../mcp)"
+                placeholder="Dán link repo GitHub (https://github.com/owner/repo) hoặc URL MCP"
                 value={linkUrl}
                 onChange={(e) => setLinkUrl(e.target.value)}
               />
               <Input
                 className="h-8 text-xs"
                 type="password"
-                placeholder="Bearer Token (tuỳ chọn)"
+                placeholder="GitHub PAT / Bearer Token (trống nếu public)"
                 value={linkToken}
                 onChange={(e) => setLinkToken(e.target.value)}
               />
