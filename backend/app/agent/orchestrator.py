@@ -340,53 +340,90 @@ class AgentOrchestrator:
             await quota_manager.reconcile_tokens(tenant_id, est_tokens, used_tokens)
             return decision, used_tokens
 
-        endpoint, headers, payload = LLMService._build_request_spec(prompt, stream=False)
+        models = settings.llm_model_candidates
+        attempts_per_model = 4 if len(models) == 1 else 2
         is_google = LLMService._is_google_provider()
-        if is_google and "systemInstruction" in payload:
-            payload["systemInstruction"] = {"parts": [{"text": _AGENT_SYSTEM_PROMPT}]}
-            payload.setdefault("generationConfig", {})["responseMimeType"] = "application/json"
-        elif "messages" in payload and payload["messages"]:
-            payload["messages"][0]["content"] = _AGENT_SYSTEM_PROMPT
-            payload["response_format"] = {"type": "json_object"}
-
         last_exc: Optional[Exception] = None
         last_status: Optional[int] = None
         raw_answer: Optional[str] = None
 
-        for attempt in range(4):
-            try:
-                async with acquire_http_client(transport=llm_transport) as client:
-                    resp = await client.post(endpoint, headers=headers, json=payload, timeout=30.0)
-                    if resp.status_code in (429, 502, 503, 504):
-                        last_status = resp.status_code
-                        quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=resp.text[:120])
-                        if attempt < 3:
-                            await asyncio.sleep(0.5 * (2 ** attempt))
-                            continue
-                    resp.raise_for_status()
-                    quota_manager.record_upstream_call("llm", status_code=resp.status_code)
-                    data = resp.json()
-                    if is_google:
-                        raw_answer = LLMService._extract_google_answer(data["candidates"][0]["content"]["parts"])
-                    else:
-                        raw_answer = data["choices"][0]["message"]["content"]
-                    break
-            except (
-                httpx.TimeoutException,
-                httpx.HTTPStatusError,
-                httpx.RequestError,
-                KeyError,
-                IndexError,
-                ValueError,
-                TypeError,
-            ) as exc:
-                last_exc = exc
-                status_val = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                if status_val is not None:
-                    last_status = status_val
-                quota_manager.record_upstream_call("llm", status_code=status_val, error_summary=str(exc))
-                if attempt < 3:
-                    await asyncio.sleep(0.5 * (2 ** attempt))
+        for model_idx, model_name in enumerate(models):
+            endpoint, headers, payload = (
+                LLMService._build_request_spec(prompt, stream=False)
+                if model_idx == 0
+                else LLMService._build_request_spec_for_model(prompt, stream=False, model_name=model_name)
+            )
+            is_gemma = "gemma" in model_name.lower()
+            if is_google and "systemInstruction" in payload:
+                payload["systemInstruction"] = {"parts": [{"text": _AGENT_SYSTEM_PROMPT}]}
+                # Các model Gemma trên Google API không hỗ trợ responseMimeType="application/json" (trả HTTP 400).
+                if not is_gemma:
+                    payload.setdefault("generationConfig", {})["responseMimeType"] = "application/json"
+            elif "messages" in payload and payload["messages"]:
+                payload["messages"][0]["content"] = _AGENT_SYSTEM_PROMPT
+                payload["response_format"] = {"type": "json_object"}
+
+            for attempt in range(attempts_per_model):
+                try:
+                    async with acquire_http_client(transport=llm_transport) as client:
+                        resp = await client.post(endpoint, headers=headers, json=payload, timeout=30.0)
+                        if resp.status_code == 400 and is_google:
+                            err_body = resp.text[:300]
+                            logger.warning("Agent LLM (%s) HTTP 400 từ upstream (sẽ hạ payload tương thích): %s", model_name, err_body)
+                            changed = False
+                            gen_cfg = payload.get("generationConfig")
+                            if isinstance(gen_cfg, dict) and "responseMimeType" in gen_cfg:
+                                gen_cfg.pop("responseMimeType", None)
+                                changed = True
+                            if "systemInstruction" in payload and (
+                                "instruction" in err_body.lower() or "system" in err_body.lower()
+                            ):
+                                sys_inst = payload.pop("systemInstruction", None)
+                                sys_txt = ""
+                                if isinstance(sys_inst, dict):
+                                    sys_txt = "".join(p.get("text", "") for p in sys_inst.get("parts", []))
+                                if sys_txt and payload.get("contents"):
+                                    parts = payload["contents"][0].get("parts") or []
+                                    if parts and "text" in parts[0]:
+                                        parts[0]["text"] = f"{sys_txt}\n\n{parts[0]['text']}"
+                                changed = True
+                            if changed and attempt + 1 < attempts_per_model:
+                                continue
+                        if resp.status_code in (429, 502, 503, 504):
+                            last_status = resp.status_code
+                            quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=resp.text[:120])
+                            if attempt + 1 < attempts_per_model:
+                                await asyncio.sleep(0.5 * (2 ** attempt))
+                                continue
+                        resp.raise_for_status()
+                        quota_manager.record_upstream_call("llm", status_code=resp.status_code)
+                        data = resp.json()
+                        if is_google:
+                            raw_answer = LLMService._extract_google_answer(data["candidates"][0]["content"]["parts"])
+                        else:
+                            raw_answer = data["choices"][0]["message"]["content"]
+                        break
+                except (
+                    httpx.TimeoutException,
+                    httpx.HTTPStatusError,
+                    httpx.RequestError,
+                    KeyError,
+                    IndexError,
+                    ValueError,
+                    TypeError,
+                ) as exc:
+                    last_exc = exc
+                    status_val = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    if status_val is not None:
+                        last_status = status_val
+                    quota_manager.record_upstream_call("llm", status_code=status_val, error_summary=str(exc))
+                    if attempt + 1 < attempts_per_model:
+                        await asyncio.sleep(0.5 * (2 ** attempt))
+
+            if raw_answer is not None:
+                break
+            if model_idx + 1 < len(models):
+                logger.warning("Agent step model '%s' thất bại (%s), fallback sang '%s'.", model_name, last_exc, models[model_idx + 1])
 
         if raw_answer is None:
             await quota_manager.reconcile_tokens(tenant_id, est_tokens, 0)

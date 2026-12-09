@@ -60,8 +60,19 @@ class LLMService:
         stream: bool = False,
     ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
         """Chuẩn hóa URL endpoint, headers và body theo từng nhà cung cấp Cloud LLM."""
+        return cls._build_request_spec_for_model(prompt, stream=stream, model_name=None)
+
+    @classmethod
+    def _build_request_spec_for_model(
+        cls,
+        prompt: str,
+        stream: bool = False,
+        model_name: Optional[str] = None,
+    ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
+        """Chuẩn hóa URL endpoint, headers và body cho một model cụ thể."""
         base_url = (settings.LLM_API_URL or "").strip().rstrip("/")
         api_key = settings.effective_llm_api_key or ""
+        target_model = (model_name or settings.llm_model_candidates[0]).strip()
 
         if cls._is_google_provider():
             action = "streamGenerateContent?alt=sse" if stream else "generateContent"
@@ -70,7 +81,7 @@ class LLMService:
             elif "/models/" in base_url:
                 endpoint = f"{base_url}:{action}"
             else:
-                endpoint = f"{base_url}/v1beta/models/{settings.LLM_MODEL}:{action}"
+                endpoint = f"{base_url}/v1beta/models/{target_model}:{action}"
             headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
             payload = {
                 "systemInstruction": {"parts": [{"text": PromptService.SYSTEM_PROMPT}]},
@@ -85,7 +96,7 @@ class LLMService:
             "Authorization": f"Bearer {api_key}",
         }
         payload = {
-            "model": settings.LLM_MODEL,
+            "model": target_model,
             "messages": [
                 {"role": "system", "content": PromptService.SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
@@ -188,41 +199,50 @@ class LLMService:
                     detail="Chế độ 'real' chưa khả dụng: Thiếu cấu hình LLM_API_URL hoặc GOOGLE_API_KEY/LLM_API_KEY.",
                 )
 
-            endpoint, headers, payload = cls._build_request_spec(prompt, stream=False)
+            models = settings.llm_model_candidates
+            attempts_per_model = 4 if len(models) == 1 else 2
             last_exc: Optional[Exception] = None
             is_google = cls._is_google_provider()
 
-            for attempt in range(4):
-                try:
-                    async with acquire_http_client(transport=transport) as http_client:
-                        resp = await http_client.post(endpoint, headers=headers, json=payload, timeout=45.0)
-                        if resp.status_code in (429, 502, 503, 504):
-                            quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=resp.text[:120])
-                            if attempt < 3:
-                                await asyncio.sleep(0.5 * (2 ** attempt))
-                                continue
-                        resp.raise_for_status()
-                        quota_manager.record_upstream_call("llm", status_code=resp.status_code)
-                        data = resp.json()
+            for model_idx, model_name in enumerate(models):
+                endpoint, headers, payload = (
+                    cls._build_request_spec(prompt, stream=False)
+                    if model_idx == 0
+                    else cls._build_request_spec_for_model(prompt, stream=False, model_name=model_name)
+                )
+                for attempt in range(attempts_per_model):
+                    try:
+                        async with acquire_http_client(transport=transport) as http_client:
+                            resp = await http_client.post(endpoint, headers=headers, json=payload, timeout=45.0)
+                            if resp.status_code in (429, 502, 503, 504):
+                                quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=resp.text[:120])
+                                if attempt + 1 < attempts_per_model:
+                                    await asyncio.sleep(0.5 * (2 ** attempt))
+                                    continue
+                            resp.raise_for_status()
+                            quota_manager.record_upstream_call("llm", status_code=resp.status_code)
+                            data = resp.json()
 
-                        if is_google:
-                            parts = data["candidates"][0]["content"]["parts"]
-                            answer = cls._extract_google_answer(parts)
-                        else:
-                            answer = data["choices"][0]["message"]["content"]
+                            if is_google:
+                                parts = data["candidates"][0]["content"]["parts"]
+                                answer = cls._extract_google_answer(parts)
+                            else:
+                                answer = data["choices"][0]["message"]["content"]
 
-                        # Một số model Gemini/Gemma trả reasoning/self-check không gắn cờ thought.
-                        answer = PromptService.sanitize_answer(answer)
-                        output_tokens = len(answer) // 4
-                        return answer, estimated_input_tokens + output_tokens
-                except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError, KeyError, IndexError) as exc:
-                    last_exc = exc
-                    status_val = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                    quota_manager.record_upstream_call("llm", status_code=status_val, error_summary=str(exc))
-                    if attempt < 3:
-                        await asyncio.sleep(0.5 * (2 ** attempt))
+                            # Một số model Gemini/Gemma trả reasoning/self-check không gắn cờ thought.
+                            answer = PromptService.sanitize_answer(answer)
+                            output_tokens = len(answer) // 4
+                            return answer, estimated_input_tokens + output_tokens
+                    except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError, KeyError, IndexError) as exc:
+                        last_exc = exc
+                        status_val = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                        quota_manager.record_upstream_call("llm", status_code=status_val, error_summary=str(exc))
+                        if attempt + 1 < attempts_per_model:
+                            await asyncio.sleep(0.5 * (2 ** attempt))
+                if model_idx + 1 < len(models):
+                    logger.warning("Model '%s' thất bại (%s), fallback sang '%s'.", model_name, last_exc, models[model_idx + 1])
 
-            logger.error("Lỗi gọi Cloud LLM Inference API sau 4 lần thử: %s", last_exc)
+            logger.error("Lỗi gọi Cloud LLM Inference API sau tất cả model %s: %s", models, last_exc)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Không thể kết nối tới Cloud LLM Inference API (High demand / Timeout).",
@@ -275,60 +295,71 @@ class LLMService:
                     detail="Chế độ 'real' chưa khả dụng: Thiếu cấu hình LLM_API_URL hoặc GOOGLE_API_KEY/LLM_API_KEY.",
                 )
 
-            endpoint, headers, payload = cls._build_request_spec(prompt, stream=True)
+            models = settings.llm_model_candidates
+            attempts_per_model = 4 if len(models) == 1 else 2
             is_google = cls._is_google_provider()
             last_exc: Optional[Exception] = None
             any_emitted = False
 
-            for attempt in range(4):
-                sanitizer = ReasoningStreamSanitizer()
-                attempt_emitted = False
-                try:
-                    async with acquire_http_client(transport=transport) as http_client:
-                        async with http_client.stream("POST", endpoint, headers=headers, json=payload, timeout=60.0) as resp:
-                            if resp.status_code in (429, 502, 503, 504):
-                                quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=f"Stream HTTP {resp.status_code}")
-                                if attempt < 3:
-                                    await asyncio.sleep(0.5 * (2 ** attempt))
-                                    continue
-                            resp.raise_for_status()
-                            quota_manager.record_upstream_call("llm", status_code=resp.status_code)
-                            async for raw_line in resp.aiter_lines():
-                                line = raw_line.strip()
-                                if not line or not line.startswith("data:"):
-                                    continue
-                                data_str = line[5:].strip()
-                                if data_str == "[DONE]":
-                                    break
-                                try:
-                                    chunk = json.loads(data_str)
-                                    if is_google:
-                                        parts = chunk["candidates"][0]["content"]["parts"]
-                                        text_part = cls._extract_google_answer(parts)
-                                    else:
-                                        text_part = chunk["choices"][0].get("delta", {}).get("content", "")
-                                    if text_part:
-                                        for clean_piece in sanitizer.feed(text_part):
-                                            if clean_piece:
-                                                attempt_emitted = True
-                                                any_emitted = True
-                                                yield clean_piece
-                                except (json.JSONDecodeError, KeyError, IndexError):
-                                    continue
-                            for clean_piece in sanitizer.finish():
-                                if clean_piece:
-                                    attempt_emitted = True
-                                    any_emitted = True
-                                    yield clean_piece
-                            return
-                except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError) as exc:
-                    last_exc = exc
-                    if attempt_emitted:
-                        # Đã phát token cho người dùng: retry/fallback sẽ lặp nguyên câu trả lời.
-                        logger.error("Stream lỗi sau khi đã phát token, dừng để tránh lặp nội dung: %s", exc)
-                        break
-                    if attempt < 3:
-                        await asyncio.sleep(0.5 * (2 ** attempt))
+            for model_idx, model_name in enumerate(models):
+                if any_emitted:
+                    break
+                endpoint, headers, payload = (
+                    cls._build_request_spec(prompt, stream=True)
+                    if model_idx == 0
+                    else cls._build_request_spec_for_model(prompt, stream=True, model_name=model_name)
+                )
+                for attempt in range(attempts_per_model):
+                    sanitizer = ReasoningStreamSanitizer()
+                    attempt_emitted = False
+                    try:
+                        async with acquire_http_client(transport=transport) as http_client:
+                            async with http_client.stream("POST", endpoint, headers=headers, json=payload, timeout=60.0) as resp:
+                                if resp.status_code in (429, 502, 503, 504):
+                                    quota_manager.record_upstream_call("llm", status_code=resp.status_code, error_summary=f"Stream HTTP {resp.status_code}")
+                                    if attempt + 1 < attempts_per_model:
+                                        await asyncio.sleep(0.5 * (2 ** attempt))
+                                        continue
+                                resp.raise_for_status()
+                                quota_manager.record_upstream_call("llm", status_code=resp.status_code)
+                                async for raw_line in resp.aiter_lines():
+                                    line = raw_line.strip()
+                                    if not line or not line.startswith("data:"):
+                                        continue
+                                    data_str = line[5:].strip()
+                                    if data_str == "[DONE]":
+                                        break
+                                    try:
+                                        chunk = json.loads(data_str)
+                                        if is_google:
+                                            parts = chunk["candidates"][0]["content"]["parts"]
+                                            text_part = cls._extract_google_answer(parts)
+                                        else:
+                                            text_part = chunk["choices"][0].get("delta", {}).get("content", "")
+                                        if text_part:
+                                            for clean_piece in sanitizer.feed(text_part):
+                                                if clean_piece:
+                                                    attempt_emitted = True
+                                                    any_emitted = True
+                                                    yield clean_piece
+                                    except (json.JSONDecodeError, KeyError, IndexError):
+                                        continue
+                                for clean_piece in sanitizer.finish():
+                                    if clean_piece:
+                                        attempt_emitted = True
+                                        any_emitted = True
+                                        yield clean_piece
+                                return
+                    except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError) as exc:
+                        last_exc = exc
+                        if attempt_emitted:
+                            # Đã phát token cho người dùng: retry/fallback sẽ lặp nguyên câu trả lời.
+                            logger.error("Stream lỗi sau khi đã phát token, dừng để tránh lặp nội dung: %s", exc)
+                            break
+                        if attempt + 1 < attempts_per_model:
+                            await asyncio.sleep(0.5 * (2 ** attempt))
+                if not any_emitted and model_idx + 1 < len(models):
+                    logger.warning("Stream model '%s' thất bại (%s), fallback sang '%s'.", model_name, last_exc, models[model_idx + 1])
 
             if any_emitted:
                 return

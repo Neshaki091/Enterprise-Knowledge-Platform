@@ -543,3 +543,123 @@ def test_build_step_prompt_strips_internal_tenant_metadata():
     assert '"effort"' not in prompt_step2
     assert '"max_steps"' not in prompt_step2
     assert '"query": "Kiểm tra bảng hợp đồng"' in prompt_step2
+
+
+@pytest.mark.asyncio
+async def test_gemma_agent_loop_omits_response_mime_type_and_recovers_from_400(monkeypatch):
+    """Model Gemma không gửi responseMimeType='application/json' và tự hạ cấp nếu gặp HTTP 400."""
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "google")
+    monkeypatch.setattr(settings, "LLM_MODEL", "gemma-4-26b-a4b-it")
+    monkeypatch.setattr(settings, "LLM_API_URL", "https://generativelanguage.googleapis.com")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "test-key")
+
+    seen_payloads = []
+
+    async def mock_gemma_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if "systemInstruction" in body:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Developer instruction is not enabled for models/gemma"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '```json\n{"plan": ["P1"], "task": "Done", "action": "final_answer", "tool_calls": [], "answer": "OK Gemma"}\n```'
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_gemma_handler)
+    req = AgentQueryRequest(query="Kiểm tra agent", mode="real", effort="fast")
+    state = AgentLoopState(
+        step=1,
+        context={"query": "Kiểm tra agent"},
+        plan=["P1"],
+        task="T1",
+        pretask_result=None,
+        tool_list=[],
+        status="planning",
+    )
+    decision, _ = await AgentOrchestrator._reason_step(
+        state=state,
+        request=req,
+        tenant_id=str(uuid.uuid4()),
+        rpm_limit=30,
+        tpm_limit=16000,
+        llm_transport=transport,
+    )
+    assert decision["action"] == "final_answer"
+    assert decision["answer"] == "OK Gemma"
+    assert "responseMimeType" not in seen_payloads[0].get("generationConfig", {})
+    assert len(seen_payloads) == 2
+    assert "systemInstruction" not in seen_payloads[1]
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_multi_model_fallback_gemini_to_gemma(monkeypatch):
+    """Khi model chính gặp 429, Agent Loop tự fallback sang model kế tiếp và chỉnh payload Gemma."""
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "google")
+    monkeypatch.setattr(settings, "LLM_MODEL", "gemini-3.5-flash-lite, gemma-4-26b-a4b-it")
+    monkeypatch.setattr(settings, "LLM_API_URL", "https://generativelanguage.googleapis.com")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "test-key")
+
+    called_urls = []
+    seen_payloads = []
+
+    async def mock_fallback_handler(request: httpx.Request) -> httpx.Response:
+        called_urls.append(str(request.url))
+        seen_payloads.append(json.loads(request.content.decode("utf-8")))
+        if "gemini-3.5-flash-lite" in str(request.url):
+            return httpx.Response(429, json={"error": {"message": "Quota exceeded"}})
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '{"plan": ["Done"], "task": "Done", "action": "final_answer", "tool_calls": [], "answer": "Fallback OK"}'
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(mock_fallback_handler)
+    req = AgentQueryRequest(query="Kiểm tra fallback", mode="real", effort="fast")
+    state = AgentLoopState(
+        step=1,
+        context={"query": "Kiểm tra fallback"},
+        plan=["P1"],
+        task="T1",
+        pretask_result=None,
+        tool_list=[],
+        status="planning",
+    )
+    decision, _ = await AgentOrchestrator._reason_step(
+        state=state,
+        request=req,
+        tenant_id=str(uuid.uuid4()),
+        rpm_limit=30,
+        tpm_limit=16000,
+        llm_transport=transport,
+    )
+    assert decision["answer"] == "Fallback OK"
+    assert any("gemini-3.5-flash-lite" in u for u in called_urls)
+    assert any("gemma-4-26b-a4b-it" in u for u in called_urls)
+    assert seen_payloads[0]["generationConfig"].get("responseMimeType") == "application/json"
+    assert "responseMimeType" not in seen_payloads[-1].get("generationConfig", {})

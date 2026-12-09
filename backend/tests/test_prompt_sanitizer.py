@@ -181,3 +181,15 @@ def test_build_fallback_memory_is_extractive_and_query_aware():
     assert "Nhân viên được bao nhiêu ngày phép?" in memory
     assert "14 ngày phép" in memory
     assert "session_memory" not in memory
+
+
+def test_sanitize_answer_strips_bulleted_question_prefix():
+    raw = (
+        '• Question: "agent đang dùng như thế nào"\n'
+        '• Constraints: Formal Vietnamese, concise, only use provided <context>\n\n'
+        "Agent sử dụng ReAct Loop kết hợp MCP Client [Nguồn: EKP-doc (1), Phân mục: Trang 24]."
+    )
+    cleaned = PromptService.sanitize_answer(raw)
+    assert "Question:" not in cleaned
+    assert "Constraints:" not in cleaned
+    assert cleaned.startswith("Agent sử dụng ReAct Loop")

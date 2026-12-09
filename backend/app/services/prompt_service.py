@@ -41,7 +41,7 @@ class PromptService:
     # Các nhãn xuất hiện khi model tự diễn lại prompt/self-check thay vì trả lời.
     _REASONING_START = re.compile(
         r"^\s*(?:[•*\-–]+\s*)*"
-        r"(?:user question|context provided|constraints?\b|câu hỏi|ngữ cảnh|ràng buộc)\s*[:?]",
+        r"(?:(?:user\s+)?question|context(?:\s+provided)?|constraints?\b|câu hỏi|ngữ cảnh|ràng buộc)\s*[:?]",
         re.IGNORECASE,
     )
     _SELF_CHECK_LINE = re.compile(

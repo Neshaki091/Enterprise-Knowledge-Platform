@@ -5,6 +5,21 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.0.1 — 2026-12-09
+
+**Trạng thái:** đã code + pytest verification (nâng từ `3.0.0` lên `3.0.1`).
+
+### Sửa lỗi gọi Gemma 4 26B trong Agent Loop, lọc `• Question:` & Multi-Model Fallback
+
+- **Vấn đề:** Khi `.env` cấu hình `LLM_MODEL=gemma-4-26b-a4b-it`, `AgentOrchestrator._reason_step()` gắn `"responseMimeType": "application/json"` vào `generationConfig`, nhưng các model Gemma trên Google API không hỗ trợ JSON mode nên trả `HTTP 400` (dẫn tới thông báo `Không thể kết nối tới Cloud LLM Inference API trong Agent Loop`). Ngoài ra `PromptService._REASONING_START` chỉ bắt `user question:` nên vẫn lọt dòng `• Question:` ở một số câu trả lời Gemma, và `LLM_MODEL` mới chỉ nhận 1 model đơn lẻ chưa có fallback.
+- **Khắc phục:**
+  - `backend/app/core/config.py`: thêm `Settings.llm_model_candidates` phân tách `LLM_MODEL` theo dấu phẩy (ví dụ `gemini-3.5-flash-lite,gemma-4-26b-a4b-it`) để thử lần lượt theo thứ tự ưu tiên.
+  - `backend/app/services/llm_service.py` & `backend/app/agent/orchestrator.py`: hỗ trợ Multi-Model Fallback cho cả RAG (`generate_answer`, `stream_answer` khi chưa emit token) lẫn từng bước của Agent Loop; tự động bỏ `responseMimeType` khi model là `gemma-*` và hạ cấp payload nếu gặp `HTTP 400`.
+  - `backend/app/services/prompt_service.py`: mở rộng `_REASONING_START` bắt cả `• Question:` và `Context:`.
+  - `backend/app/core/version.py`: nâng `APP_VERSION = "3.0.1"`.
+
+---
+
 ## 3.0.0 — 2026-12-09
 
 **Trạng thái:** đã code + Rust `cargo test` + `pytest` verification với `ekp_native` active (nâng từ `2.7.2` lên `3.0.0`).

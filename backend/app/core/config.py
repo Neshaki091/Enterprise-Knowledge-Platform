@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     EMBEDDING_API_URL: Optional[str] = None
     EMBEDDING_API_KEY: Optional[str] = None
 
-    # LLM Cloud Inference (Gemini 3.5 Flash Lite / OpenAI-compatible)
+    # LLM Cloud Inference (Gemini 3.5 Flash Lite / Gemma / OpenAI-compatible; hỗ trợ fallback ngăn bởi dấu phẩy)
     LLM_PROVIDER: str = "google"  # "google" | "openai_compatible"
     LLM_MODEL: str = Field(
         default="gemini-3.5-flash-lite",
@@ -103,6 +103,16 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("LLM_API_KEY", "GEMMA_API_KEY"),
     )
+
+    @property
+    def llm_model_candidates(self) -> List[str]:
+        """Danh sách model theo thứ tự ưu tiên (từ `LLM_MODEL` phân tách bằng dấu phẩy)."""
+        seen: List[str] = []
+        for raw in (self.LLM_MODEL or "").split(","):
+            name = raw.strip()
+            if name and name not in seen:
+                seen.append(name)
+        return seen or ["gemini-3.5-flash-lite"]
 
     # AI Agent Loop & MCP Client (GitHub MCP + Database MCP)
     AGENT_MAX_STEPS: int = Field(default=5, ge=1, le=5)
