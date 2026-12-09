@@ -525,6 +525,11 @@ class AgentOrchestrator:
                 yield {"event": "agent_step", "data": cancel_state.model_dump(mode="json")}
                 return
 
+            if step == max_steps and observations_history and "final_answer" not in current_task:
+                current_task = (
+                    f"{current_task} (BẮT BUỘC BƯỚC CUỐI: chọn action='final_answer' để tổng hợp "
+                    "câu trả lời sạch cho người dùng từ dữ liệu đã thu thập; KHÔNG gọi thêm tool.)"
+                )
             loop_state = AgentLoopState(
                 step=step,
                 context=agent_context,
@@ -691,9 +696,11 @@ class AgentOrchestrator:
             yield {"event": "agent_step", "data": obs_state.model_dump(mode="json")}
             current_task = f"Đánh giá kết quả bước {step} và quyết định bước tiếp theo"
 
+        clean_obs = [o for o in observations_history if "MCP Error" not in o]
+        summary_obs = clean_obs[-2:] if clean_obs else observations_history[-2:]
         bounded_answer = (
             f"Đã đạt giới hạn tối đa {max_steps} bước suy luận (chế độ {request.effort}). "
-            "Tóm tắt dữ liệu đã thu thập:\n" + ("\n".join(observations_history[-2:]) or "Không có dữ liệu tool.")
+            "Tóm tắt dữ liệu đã thu thập:\n" + ("\n".join(summary_obs) or "Không có dữ liệu tool.")
         )
         logger.warning(
             "AGENT_MAX_STEPS_REACHED tenant=%s user=%s effort=%s max_steps=%s tokens=%s",

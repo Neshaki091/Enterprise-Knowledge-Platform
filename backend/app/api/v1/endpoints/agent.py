@@ -37,7 +37,7 @@ from app.services.external_mcp_service import ExternalMCPService
 
 router = APIRouter()
 
-_MAX_INFLIGHT_AGENTS: int = 4
+_MAX_INFLIGHT_AGENTS: int = 8
 _inflight_agents: int = 0
 _inflight_lock = asyncio.Lock()
 

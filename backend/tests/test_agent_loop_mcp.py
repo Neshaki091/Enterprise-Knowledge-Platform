@@ -694,3 +694,37 @@ async def test_unified_chat_agent_turns_are_saved_in_history(client: AsyncClient
     queries = {t["query"] for t in turns}
     assert "Hỏi Agent query" in queries
     assert "Hỏi Agent stream" in queries
+
+
+@pytest.mark.asyncio
+async def test_mcp_get_document_context_resolves_title_fallback(client: AsyncClient):
+    """Tool get_document_context hỗ trợ tìm theo tên tài liệu nếu LLM không truyền UUID."""
+    token = await _register_token(client, "mcp_title_lookup@example.com", "mcp-title-lookup")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    up_resp = await client.post(
+        "/api/v1/documents/upload",
+        headers=headers,
+        files={"file": ("ekp-guide.txt", b"Enterprise AI Knowledge Platform dung FastAPI va Rust.", "text/plain")},
+        data={"title": "EKP-doc (1)"},
+    )
+    assert up_resp.status_code == 201
+
+    rpc_resp = await client.post(
+        "/api/v1/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "get_document_context",
+                "arguments": {"document_id": "EKP-doc (1)"},
+            },
+        },
+    )
+    assert rpc_resp.status_code == 200
+    body = rpc_resp.json()
+    assert "error" not in body
+    text_out = body["result"]["content"][0]["text"]
+    assert "Enterprise AI Knowledge Platform" in text_out

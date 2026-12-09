@@ -5,6 +5,21 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.0.3 — 2026-12-09
+
+**Trạng thái:** đã code + pytest verification (nâng từ `3.0.2` lên `3.0.3`).
+
+### Sửa lỗi `get_document_context` nhận tên tài liệu & ép tổng hợp ở bước cuối Agent Loop
+
+- **Vấn đề:** Khi LLM gọi `get_document_context` bằng tiêu đề tài liệu (ví dụ `"EKP-doc (1)"`) thay vì UUID, MCP Server báo lỗi `MCP Error (-32602): document_id không đúng định dạng UUID`; đồng thời ở bước cuối `max_steps`, mô hình không được nhắc bắt buộc tổng hợp `final_answer` nên dễ chạm `max_steps_reached`.
+- **Khắc phục:**
+  - `backend/app/mcp/server.py`: cho phép `get_document_context` tra cứu fallback theo `Document.title` / `Document.file_name` khi đầu vào không phải UUID (vẫn khóa chặt `tenant_id`, `department_scope` và PostgreSQL RLS).
+  - `backend/app/agent/orchestrator.py`: bổ sung chỉ thị ép `action='final_answer'` tại bước cuối cùng (`step == max_steps`) khi đã có observation, và lọc bỏ dòng `MCP Error` khỏi tóm tắt dự phòng nếu đã có dữ liệu hợp lệ.
+  - `backend/app/api/v1/endpoints/agent.py`: nâng `_MAX_INFLIGHT_AGENTS` từ `4` lên `8` nhờ `ContextFilterPipeline` đã chạy Rust PyO3 không chặn GIL và tích hợp Multi-Model Fallback.
+  - `backend/app/core/version.py`: nâng `APP_VERSION = "3.0.3"`.
+
+---
+
 ## 3.0.2 — 2026-12-09
 
 **Trạng thái:** đã code + pytest verification (nâng từ `3.0.1` lên `3.0.2`).

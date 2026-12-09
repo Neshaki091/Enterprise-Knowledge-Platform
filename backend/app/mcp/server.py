@@ -9,11 +9,13 @@ import uuid
 import json
 from typing import Dict, Any, Optional
 from fastapi import HTTPException
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.mcp.protocol import JsonRpcErrorCodes, JsonRpcResponse
 from app.core.context import TenantContext
 from app.core.access import allowed_department_ids
 from app.core.version import APP_VERSION
+from app.models.document import Document
 from app.schemas.search import SearchRequest
 from app.services.context_filter import ContextFilterPipeline
 from app.services.search_service import SearchService
@@ -229,11 +231,29 @@ class MCPServer:
                         req_id, JsonRpcErrorCodes.INVALID_PARAMS, "Thiếu tham số 'document_id'"
                     )
                 try:
-                    doc_uuid = uuid.UUID(doc_id_str)
+                    doc_uuid = uuid.UUID(str(doc_id_str).strip())
                 except ValueError:
-                    return JsonRpcResponse.error(
-                        req_id, JsonRpcErrorCodes.INVALID_PARAMS, "document_id không đúng định dạng UUID"
+                    clean_ref = str(doc_id_str).strip()
+                    lookup_stmt = select(Document.id).where(
+                        Document.tenant_id == context.tenant_id,
+                        or_(
+                            Document.title.ilike(f"%{clean_ref}%"),
+                            Document.file_name.ilike(f"%{clean_ref}%"),
+                        ),
                     )
+                    if department_scope is not None:
+                        lookup_stmt = lookup_stmt.where(
+                            or_(
+                                Document.department_id.is_(None),
+                                Document.department_id.in_(department_scope),
+                            )
+                        )
+                    matched_id = (await db.execute(lookup_stmt.limit(1))).scalar_one_or_none()
+                    if matched_id is None:
+                        return JsonRpcResponse.error(
+                            req_id, JsonRpcErrorCodes.INVALID_PARAMS, "document_id không đúng định dạng UUID hoặc không tìm thấy tài liệu"
+                        )
+                    doc_uuid = matched_id
 
                 try:
                     doc = await DocumentService.get_document(
