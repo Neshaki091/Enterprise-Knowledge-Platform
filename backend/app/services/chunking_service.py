@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional
 
+from app.services.native_bridge import ekp_native
+
 
 @dataclass
 class RawChildChunk:
@@ -35,6 +37,8 @@ def estimate_tokens(text: str) -> int:
     """
     if not text:
         return 0
+    if ekp_native is not None:
+        return ekp_native.estimate_tokens(text)
     words = len(text.split())
     chars = len(text)
     # Trung bình cộng giữa ước lượng theo từ và theo ký tự
@@ -118,6 +122,27 @@ def hierarchical_chunk(
     """
     if not text.strip():
         return []
+
+    if ekp_native is not None:
+        raw_parents = ekp_native.hierarchical_chunk(
+            text,
+            target_parent_tokens,
+            target_child_tokens,
+            child_overlap_tokens,
+        )
+        return [
+            RawParentChunk(
+                index=p_idx,
+                heading=heading,
+                content=p_content,
+                token_count=p_tokens,
+                children=[
+                    RawChildChunk(index=c_idx, content=c_content, token_count=c_tokens)
+                    for c_idx, c_content, c_tokens in raw_children
+                ],
+            )
+            for p_idx, heading, p_content, p_tokens, raw_children in raw_parents
+        ]
 
     # 1. Phát hiện các đoạn văn / section
     sections = re.split(r"\n(?=#{1,4}\s+|---\s*\[Trang\s+\d+\]\s*---|===\s*Bảng tính:)", text)

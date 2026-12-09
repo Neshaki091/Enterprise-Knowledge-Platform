@@ -3,7 +3,25 @@
 # Target: Minimum image size (<150MB) and hardened non-root security execution
 # ==============================================================================
 
-# STAGE 1: Builder stage
+# STAGE 0: Rust native wheel builder (chỉ chạy lúc build image, không vào runtime)
+FROM python:3.12-slim AS rust-builder
+
+WORKDIR /rust_build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal \
+    && pip install --no-cache-dir "maturin>=1.7,<2.0"
+
+ENV PATH=/root/.cargo/bin:$PATH
+
+COPY rust_core /rust_build/rust_core
+RUN cd /rust_build/rust_core && maturin build --release --out /wheels
+
+# STAGE 1: Python dependency builder stage
 FROM python:3.12-slim AS builder
 
 WORKDIR /build
@@ -15,7 +33,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+COPY --from=rust-builder /wheels /wheels
+RUN pip install --no-cache-dir --user -r requirements.txt && \
+    pip install --no-cache-dir --user /wheels/*.whl
 
 # STAGE 2: Minimal Runtime stage
 FROM python:3.12-slim AS runtime

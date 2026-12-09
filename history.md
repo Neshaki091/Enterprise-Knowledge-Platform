@@ -5,6 +5,23 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.0.0 — 2026-12-09
+
+**Trạng thái:** đã code + Rust `cargo test` + `pytest` verification với `ekp_native` active (nâng từ `2.7.2` lên `3.0.0`).
+
+### Chuyển đổi 3 lõi CPU/RAM thuần Python sang Rust PyO3 (`ekp_native`)
+
+- **Kiến trúc Hybrid (Python FastAPI + Rust PyO3 Wheel):** Giữ nguyên FastAPI, SQLAlchemy 2.0, FAISS `mmap` và Agent Orchestrator bằng Python; biên dịch 1 crate Rust (`rust_core/`, đóng gói wheel bằng `maturin` với `abi3-py312` và `py.allow_threads` để nhả GIL thực sự) cho 3 điểm nóng tốn CPU/RAM/rủi ro Regex:
+  1. **Document Parser & Chunking (`rust_core/src/ingest.rs`, `backend/app/services/parsers.py`, `chunking_service.py`):** Dùng `calamine` đọc XLSX/XLS trực tiếp trên `&[u8]`, `zip + quick-xml` stream DOCX, `lopdf` cho PDF (tự động fallback `pypdf` khi gặp PDF CMap/font bất thường), kèm `sha2`, `clean_extracted_text` và `hierarchical_chunk`.
+  2. **Context Filtering Pipeline 3 tầng (`rust_core/src/context_filter.rs`, `backend/app/services/context_filter.py`):** Chuyển toàn bộ chuẩn hóa text, tách câu, khử trùng lặp, khớp từ khóa/bigram tiếng Việt UTF-8 và cắt ngân sách token (`filter_and_compress_candidates`, `compress_plain_text`) sang Rust.
+  3. **SQL Read-Only AST Guard (`rust_core/src/sql_guard.rs`, `backend/app/services/external_db_service.py`):** Thay thế Regex guard bằng phân tích AST thật sự qua `sqlparser-rs` (hỗ trợ PostgreSQL/MySQL/SQLite, cho phép CTE `WITH` và từ khóa nằm trong string literal, duyệt đệ quy mọi subquery/JOIN để kiểm tra `allowed_tables`, chặn `INTO`/`FOR UPDATE`/multi-statement/comment, và ép `LIMIT <= 50` trực tiếp trên AST).
+- **Cầu nối & Docker Production (`backend/app/services/native_bridge.py`, `Dockerfile`, `docker-compose.registry.yml`):**
+  - Thêm Stage `rust-builder` (`rust:1.85-slim-bookworm` + `maturin`) vào `Dockerfile` để compile wheel khi build image (không mang `rustc`/`cargo` vào image runtime và không build trên VPS `e2-micro`).
+  - Bật `EKP_REQUIRE_NATIVE=true` trong `docker-compose.registry.yml` (fail-closed nếu thiếu extension) và giữ fallback Pure Python linh hoạt khi dev local chưa cài Rust.
+- **Kiểm thử:** Thêm `cargo test --lib` (10 tests trong `rust_core`) và `backend/tests/test_rust_native_v3.py`.
+
+---
+
 ## 2.7.2 — 2026-12-09
 
 **Trạng thái:** đã code + pytest verification (nâng từ `2.7.1` lên `2.7.2`).

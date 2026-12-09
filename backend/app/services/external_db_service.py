@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.models.external_db import ExternalDBConnector
 from app.schemas.external_db import ExternalDBConnectorCreate
+from app.services.native_bridge import ekp_native
 
 
 _FORBIDDEN_SQL_KEYWORDS = re.compile(
@@ -243,8 +244,16 @@ class ExternalDBService:
         return payload
 
     @classmethod
-    def validate_readonly_sql(cls, sql_query: str, allowed_tables: List[str]) -> str:
-        """Kiểm tra nghiêm ngặt câu lệnh SQL chỉ đọc (SELECT) và nằm trong danh sách bảng cho phép."""
+    def validate_readonly_sql(
+        cls,
+        sql_query: str,
+        allowed_tables: List[str],
+        db_type: str = "postgresql",
+    ) -> str:
+        """Kiểm tra nghiêm ngặt câu lệnh SQL chỉ đọc (ưu tiên Rust AST Guard, fallback Regex)."""
+        if ekp_native is not None:
+            return ekp_native.validate_readonly_sql(sql_query, list(allowed_tables), db_type)
+
         cleaned = sql_query.strip()
         if not cleaned:
             raise ValueError("Câu lệnh SQL không được để trống.")
@@ -296,7 +305,7 @@ class ExternalDBService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kết nối DB không tồn tại.")
 
         allowed_tables = list(set(connector.allowed_tables).intersection(token_payload.get("allowed_tables", [])))
-        safe_sql = cls.validate_readonly_sql(sql_query, allowed_tables)
+        safe_sql = cls.validate_readonly_sql(sql_query, allowed_tables, db_type=connector.db_type)
         dsn = cls.decrypt_dsn(connector.encrypted_dsn, connector.encryption_salt, tenant_id, tenant_secret)
 
         connect_args: Dict[str, Any] = {"statement_cache_size": 0} if "asyncpg" in dsn else {}

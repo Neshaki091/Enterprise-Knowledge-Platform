@@ -15,6 +15,7 @@ import re
 from typing import List, Dict, Any, Tuple, Optional
 from app.schemas.search import SearchResultItem
 from app.services.chunking_service import estimate_tokens
+from app.services.native_bridge import ekp_native
 from app.services.prompt_service import PromptService
 
 
@@ -327,6 +328,47 @@ class ContextFilterPipeline:
                 "retained_chunk_ids": [],
             }
 
+        if ekp_native is not None:
+            native_items = [
+                (
+                    str(c.child_chunk_id),
+                    c.document_title,
+                    c.heading,
+                    float(c.rrf_score),
+                    c.parent_content,
+                    c.child_content,
+                )
+                for c in candidates
+            ]
+            (
+                final_context,
+                raw_original_tokens,
+                compressed_tokens,
+                retained_chunks,
+                dropped_chunks,
+                retained_chunk_ids,
+            ) = ekp_native.filter_and_compress_candidates(
+                query,
+                native_items,
+                cap_chunks,
+                cap_tokens,
+            )
+            prompt_input_tokens = PromptService.estimate_total_input_tokens(query, final_context)
+            savings_percent = round(
+                max(0.0, (1.0 - (compressed_tokens / max(1, raw_original_tokens))) * 100.0),
+                1,
+            )
+            return final_context, {
+                "original_tokens": raw_original_tokens,
+                "compressed_tokens": compressed_tokens,
+                "prompt_input_tokens": prompt_input_tokens,
+                "savings_percent": savings_percent,
+                "retained_chunks": retained_chunks,
+                "dropped_chunks": dropped_chunks,
+                "max_context_tokens": cap_tokens,
+                "retained_chunk_ids": retained_chunk_ids,
+            }
+
         raw_original_tokens = max(1, sum(estimate_tokens(c.parent_content) for c in candidates))
 
         # Tầng 1: Cắt tỉa theo ngưỡng RRF tuyệt đối/tương đối và giới hạn số chunk
@@ -360,6 +402,9 @@ class ContextFilterPipeline:
         Nén kết quả văn bản từ MCP tool (GitHub / External MCP / Database MCP) bằng bộ lọc câu trọng tâm.
         Nếu văn bản đã gọn dưới ngân sách token thì giữ nguyên; ngược lại khử trùng lặp và giữ câu khớp query.
         """
+        if ekp_native is not None:
+            return ekp_native.compress_plain_text(query, raw_text or "", max_tokens)
+
         cleaned_raw = (raw_text or "").strip()
         if not cleaned_raw or estimate_tokens(cleaned_raw) <= max_tokens:
             return cleaned_raw

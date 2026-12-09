@@ -17,11 +17,15 @@ from pypdf.errors import PyPdfError
 import docx
 import openpyxl
 
+from app.services.native_bridge import ekp_native
+
 logger = logging.getLogger(__name__)
 
 
 def calculate_sha256(data: bytes) -> str:
     """Tính mã băm SHA-256 dạng chuỗi hex từ dữ liệu nhị phân."""
+    if ekp_native is not None:
+        return ekp_native.calculate_sha256(data)
     hasher = hashlib.sha256()
     hasher.update(data)
     return hasher.hexdigest()
@@ -36,6 +40,8 @@ def clean_extracted_text(text: str) -> str:
     """
     if not text:
         return ""
+    if ekp_native is not None:
+        return ekp_native.clean_extracted_text(text)
     # 1. Loại bỏ NUL bytes
     clean = text.replace("\x00", "")
     # 2. Thay thế non-breaking spaces
@@ -48,12 +54,22 @@ def clean_extracted_text(text: str) -> str:
 
 
 def parse_pdf(data: bytes) -> Tuple[str, Dict[str, Any]]:
-    """Bóc tách văn bản từ file PDF trong RAM, có kiểm tra chữ ký file và bắt lỗi an toàn."""
+    """Bóc tách văn bản từ file PDF trong RAM (ưu tiên Rust lopdf, tự fallback pypdf khi gặp CMap lạ)."""
     if b"%PDF" not in data[:1024]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File PDF không hợp lệ: Thiếu chữ ký định dạng %PDF.",
         )
+    if ekp_native is not None:
+        try:
+            full_text, total_pages, is_encrypted = ekp_native.parse_pdf(data)
+            return full_text, {
+                "format": "pdf",
+                "total_pages": total_pages,
+                "is_encrypted": is_encrypted,
+            }
+        except ValueError as exc:
+            logger.debug("Rust lopdf fallback sang pypdf: %s", exc)
     try:
         reader = pypdf.PdfReader(io.BytesIO(data))
         pages_text = []
@@ -80,6 +96,20 @@ def parse_pdf(data: bytes) -> Tuple[str, Dict[str, Any]]:
 
 def parse_docx(data: bytes) -> Tuple[str, Dict[str, Any]]:
     """Bóc tách văn bản từ file DOCX (Word), bắt lỗi định dạng Zip/XML hỏng."""
+    if ekp_native is not None:
+        try:
+            full_text, total_paragraphs, total_tables = ekp_native.parse_docx(data)
+            return full_text, {
+                "format": "docx",
+                "total_paragraphs": total_paragraphs,
+                "total_tables": total_tables,
+            }
+        except ValueError as exc:
+            logger.warning("Lỗi bóc tách DOCX (Rust): %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể đọc file Word (.docx): Định dạng tệp không hợp lệ hoặc bị hỏng.",
+            )
     try:
         doc = docx.Document(io.BytesIO(data))
         paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
@@ -108,6 +138,20 @@ def parse_docx(data: bytes) -> Tuple[str, Dict[str, Any]]:
 
 def parse_xlsx(data: bytes) -> Tuple[str, Dict[str, Any]]:
     """Bóc tách dữ liệu từ file Excel (XLSX), bắt lỗi định dạng Zip/Workbook hỏng."""
+    if ekp_native is not None:
+        try:
+            full_text, sheets = ekp_native.parse_xlsx(data)
+            return full_text, {
+                "format": "xlsx",
+                "sheets": sheets,
+                "total_sheets": len(sheets),
+            }
+        except ValueError as exc:
+            logger.warning("Lỗi bóc tách XLSX (Rust): %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể đọc file Excel (.xlsx): Định dạng tệp không hợp lệ hoặc bị hỏng.",
+            )
     try:
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
         rows_text = []

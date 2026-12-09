@@ -21,6 +21,8 @@ services:
         max-file: "3"
 
   backend:
+    environment:
+      EKP_REQUIRE_NATIVE: "true"
     logging: *default_logging
 
   nginx:
