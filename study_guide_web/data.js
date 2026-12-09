@@ -4,7 +4,7 @@ window.EKP_STUDY_DATA = {
       dim: "Mục tiêu & Phạm vi",
       waterbase: "BaaS cho dev (Auth, App, WaterDB NoSQL, RTWaterDB Realtime, Storage, Rule Engine, Analytics).",
       arq: "Nghiên cứu học thuật (Paper AMI 2026): chỉ tập trung First-stage Dense Retrieval (không có Generation LLM, không Multi-Tenant, không Auth).",
-      ekp: "Nền tảng SaaS RAG Doanh nghiệp End-to-End: Ingest -> Hybrid Retrieval -> Context Filter -> Cloud LLM SSE -> Telemetry/RAGAS -> MCP Zero-Knowledge."
+      ekp: "Nền tảng SaaS RAG + AI Agent Doanh nghiệp End-to-End (15 bảng, 14 migrations): Ingest -> Hybrid Retrieval -> Context Filter -> Hợp nhất Fast/High ReAct Agent -> Cloud LLM SSE -> Telemetry/RAGAS -> MCP Client/Server."
     },
     {
       dim: "Ngăn xếp Kiến trúc & RAM",
@@ -40,13 +40,13 @@ window.EKP_STUDY_DATA = {
       dim: "Giao tiếp Realtime & DB Ngoài",
       waterbase: "WebSocket (Socket.io) + Redis Pub/Sub cho RTWaterDB sync.",
       arq: "Chạy batch / single-query benchmark nội bộ hoặc qua Cloudflared edge testbed.",
-      ekp: "SSE một chiều (proxy_buffering off) xuất chunks->citations->token*->done + AsyncSession db.close() trước I/O (vá tải 60 VU). Thêm MCP Server Zero-Knowledge (PBKDF2 + AES-GCM + SQL AST Guard)."
+      ekp: "SSE một chiều (proxy_buffering off) + db.close() trước I/O (60 VU). Hỗ trợ cả MCP Server Zero-Knowledge (PBKDF2 + AES-GCM + SQL Guard) lẫn ReAct MCP Client gắn link ngoài / link repo GitHub (SSRF Guard + HITL token)."
     },
     {
       dim: "Kiểm chứng & Phát hiện Thực nghiệm",
       waterbase: "CI/CD + Postman/Security audit checklist (security.md) để vá sau khi xong tính năng.",
       arq: "Recall@16 (77.12–80.22% Wiki 5M), batch throughput 3.3–5.5x, post-load RSS giảm 14.5–16.9x nhờ mmap.",
-      ekp: "80/80 pytest + 59/59 endpoint + IDOR 4/4 + k6 Saturation (sửa nghẽn Pool v2.6.4) + Registry Auto-Rollback (sự cố Alembic VARCHAR(32)) + RAGAS HF-100 (lộ nén quá mức 93.53% -> AR=0.7620)."
+      ekp: "91/91 pytest + 59/59 endpoint + IDOR 4/4 + k6 Saturation (v2.6.4) + Auto-Rollback (v2.6.1) + RAGAS HF-100 (93.53% -> AR=0.7620) + Eval 4 trụ cột v2.7.1 --mode real (Tool/Schema/Guardrail 100%, Agent RAGAS 1.0/1.0/1.0/1.0 trên VPS)."
     }
   ],
 
@@ -114,6 +114,14 @@ window.EKP_STUDY_DATA = {
       standard: "ARQ-RAG đo Recall@k/QPS của retrieval; Waterbase dùng audit tay sau khi xong. Cả hai chưa kiểm chứng bẫy nén ngữ cảnh làm rơi đáp án khi LLM trả lời.",
       ekp: "Ngoài k6 saturation, EKP chạy RAGAS 100 câu HuggingFace và phát hiện: dù CP=0.9350 & CR=0.9385, ContextFilter nén tới 93.53% (đỉnh 98.9%) gây 13/100 từ chối oan -> AR=0.7620. Đồng thời chứng minh thực tế Auto-Rollback v2.6.1 (Alembic 38>32 ký tự) & bắt lỗi TOCTOU duplicate=8 (7/8 HTTP 500).",
       codeRef: "ragas_hf100_week1.json, ingest_duplicate_week1.json, history.md"
+    },
+    {
+      tag: "9. EKP v2.7.0–v2.7.1: AI Agent Loop thuần Python & Auto GitHub Repo Link",
+      title: "Hợp nhất Chat effort=fast|high + ReAct MCP Client (Zero LangChain) + SSRF/HITL",
+      vsTitle: "Framework nặng (LangChain/CrewAI) hoặc tách rời Chat vs Agent",
+      standard: "Cài LangChain/CrewAI làm phình RAM/image trên 1 GB RAM và khó ép QuotaManager theo từng bước LLM; dán link GitHub repo vào ô MCP URL thường lỗi vì web GitHub không nói JSON-RPC.",
+      ekp: "EKP tự viết AgentOrchestrator (6 trường trạng thái, <=5 bước, đóng DB pool trước I/O) hợp nhất qua effort=fast (1 bước RAG 1 RPM) vs high; nén observation ngoài 97.3%; parse_github_repo_url() tự chuyển link repo GitHub qua REST + Git Trees fallback (0 PAT nếu public), kèm Async SSRF Guard & HITL write_approval_token.",
+      codeRef: "backend/app/agent/orchestrator.py, mcp_client.py, endpoints/agent.py, migration 0013"
     }
   ],
 
@@ -158,8 +166,8 @@ window.EKP_STUDY_DATA = {
       ],
       keyDiffs: [
         "MCP vs REST API truyền thống: REST thiết kế cho Frontend/Code đã biết cứng URL & DTO. MCP thiết kế cho LLM tự khám phá tool tại runtime qua JSON Schema và nhận kết quả văn bản tối ưu cho Context Window.",
-        "4 Tools của EKP (server.py): search_knowledge_base (Hybrid Search), get_document_context (đọc full parent chunks), list_enterprise_db_connectors, và query_enterprise_db.",
-        "Zero-Knowledge External DB (external_db_service.py): DSN được mã hóa AES-256-GCM bằng PBKDF2(100.000 vòng) từ tenant_secret KHÔNG lưu DB; gắn AAD=tenant_id chống tráo dòng; SQL Guard chặn ';' / comment / DDL, ép SELECT + allowed_tables + LIMIT 50 + timeout 15s."
+        "4 Tools nội bộ (server.py) + Kết nối Ngoài (mcp_client.py v2.7.1): Ngoài MCP Server, AgentOrchestrator đóng vai MCP Client kết nối song song tới database_mcp, bất kỳ HTTP MCP Server ngoài nào (lưu bảng external_mcp_servers với AES-256-GCM + FORCE RLS), và tự nhận diện link GitHub repo (https://github.com/owner/repo) sang Read-Only REST Adapter + Git Trees fallback cho repo public không cần PAT.",
+        "Bảo mật đa lớp cho MCP: Zero-Knowledge External DB (PBKDF2 100k + AES-256-GCM + SQL Guard SELECT/allowed_tables/LIMIT 50) kết hợp Async SSRF Guard (chặn 169.254.169.254/private IP, cấm redirect), HITL single-use write_approval_token (jti + args_sha256) và bọc <observation untrusted=\"true\"> chống Indirect Prompt Injection."
       ],
       codeLabel: "Xem code thật: EKP backend/app/mcp/server.py & external_db_service.py",
       codeSnippet: `// 1. AI Client gửi POST /api/v1/mcp (tools/call) kèm Authorization: Bearer <token>
@@ -285,8 +293,8 @@ curl -f https://api.waterbase.click/health || exit 1`
           detail: "@event.listens_for(Session, 'after_begin') bắn set_config('app.current_tenant', ..., true) đầu MỌI transaction (kể cả sau commit giữa request) + verify_rls_database_role() từ chối boot nếu role là SUPERUSER/BYPASSRLS."
         },
         {
-          step: "EKP Search & MCP: search_service.py & mcp/server.py",
-          detail: "search_service.py chạy song song Dense FAISS mmap + Sparse PG GIN to_tsvector('simple') (giữ nguyên mã INV-2024) và đóng db.close() trước Embedding API. mcp/server.py điều phối 4 tools qua JSON-RPC 2.0."
+          step: "EKP Search, MCP & Agent Loop (v2.7.1): search_service.py, mcp_client.py & orchestrator.py",
+          detail: "search_service.py chạy song song FAISS mmap + PG GIN 'simple' và đóng db.close() trước Embedding. orchestrator.py giữ đúng 6 trường ReAct, đóng DB pool trước LLM I/O, nén observation (97.3%) & gọi QuotaManager mỗi bước; mcp_client.py có Async SSRF Guard, HITL write_approval_token và parse_github_repo_url() fallback Git Trees."
         }
       ],
       keyDiffs: [
@@ -731,6 +739,90 @@ def _apply_rls_on_transaction_begin(session, transaction, connection):
       answer: 1,
       explanation: "Xem .github/workflows/phase3-ux-sim.yml ('17 2,4,6,8 * * 1-5') và load-tests.yml ('23 3 15,30 * *'): đẩy giả lập người dùng (dual Flash-Lite + Playwright) và k6 ra GitHub Runner giúp không ăn RAM VPS 1 GB và chọn phút lẻ :17/:23 tránh tắc hàng đợi cron :00.",
       whyOthersWrong: "GitHub hỗ trợ :00 bình thường nhưng hay bị queue trễ trên Free Tier; chạy trong container VPS sẽ làm sai lệch tải đo và tốn RAM."
+    },
+    {
+      id: "M31",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Tại sao EKP tự cài đặt ReAct Agent Loop thuần Python (asyncio + httpx) thay vì dùng LangChain hay CrewAI trên VPS 1.0 GB RAM?",
+      options: [
+        "Vì LangChain không chạy được trên Python 3.12",
+        "Để tránh phình RAM/image trên container 350 MB, kiểm soát chặt QuotaManager (acquire/reconcile/charge) ở TỪNG bước lặp dưới trần 30 RPM / 16K TPM, và tự đóng DB session trước khi chờ Cloud LLM",
+        "Vì CrewAI bắt buộc phải cài Redis mới import được",
+        "Vì FastAPI không hỗ trợ gọi thư viện bên thứ ba"
+      ],
+      answer: 1,
+      explanation: "Xem AGENTS.md mục 3.8 & orchestrator.py: tự cài ReAct loop cho phép kiểm soát cứng MAX_AGENT_STEPS <= 5, _compact_tool_schema, nén observation qua ContextFilterPipeline và giải phóng Postgres pool trước network I/O.",
+      whyOthersWrong: "LangChain/CrewAI chạy được trên Python 3.12 và không bắt buộc Redis, nhưng kéo nhiều abstraction nặng và khó can thiệp QuotaManager/DB lifecycle sát từng bước."
+    },
+    {
+      id: "M32",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Khi EKP hợp nhất /api/v1/chat/query và /chat/stream theo tham số effort ('fast' vs 'high'), chế độ nào giữ nguyên luồng RAG 1 bước (1 RPM) và chế độ nào bật ReAct Agent Loop?",
+      options: [
+        "Mọi request kể cả hỏi đáp nội bộ đơn giản đều bắt buộc chạy 5 bước Agent",
+        "effort='fast' KHÔNG gắn MCP ngoài đi thẳng 1-step RAG (1 RPM, giữ nguyên SessionMemory/citations); còn effort='high' hoặc khi gắn link MCP ngoài chạy AgentOrchestrator (<= 2 bước ở fast, <= 5 bước ở high)",
+        "effort='high' chỉ tìm trên Google còn không đọc kho tri thức nội bộ",
+        "Chỉ có endpoint /agent/stream mới chạy được Agent, còn /chat/stream luôn chạy RAG 1 bước"
+      ],
+      answer: 1,
+      explanation: "Xem chat.py lines 64–70 & 118–124 (Router Pattern): chỉ cần bật Agent khi effort=='high' hoặc có mcp_servers/mcp_server_ids, giúp 90% truy vấn nội bộ giữ tốc độ nhanh và tiết kiệm RPM.",
+      whyOthersWrong: "Nếu câu nào cũng vào Agent Loop 2+ bước sẽ tốn tối thiểu 2x RPM và mất đường đi siêu nhẹ của RAG."
+    },
+    {
+      id: "M33",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Hai lớp bảo vệ nào ngăn AI Agent bị lợi dụng để quét mạng nội bộ hoặc tự ý chạy tool tạo Issue/xóa dữ liệu trên MCP Server ngoài?",
+      options: [
+        "Chỉ kiểm tra bằng regex chữ 'http' trên Frontend React",
+        "Async SSRF Guard (loop.getaddrinfo chặn private IP/localhost/169.254.169.254, ép HTTPS ở prod, cấm redirect) và Fail-Closed Read-Only mặc định (chặn tool ghi nếu thiếu write_approval_token JWT dùng 1 lần gắn jti + args_sha256)",
+        "Lưu plaintext token vào bảng telemetry_logs để dễ debug",
+        "Cho phép gọi 169.254.169.254 nếu có Bearer Token"
+      ],
+      answer: 1,
+      explanation: "Xem mcp_client.py (validate_external_mcp_url & verify_and_consume_write_approval_token): Async DNS resolve trong timeout 3s không block event loop, và token HITL chỉ dùng 1 lần đúng tham số đã ký.",
+      whyOthersWrong: "Check regex phía Frontend dễ bị bypass bằng API trực tiếp hoặc DNS rebinding về 127.0.0.1/169.254.169.254."
+    },
+    {
+      id: "M34",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Trong bản v2.7.1, điều gì xảy ra khi người dùng dán trực tiếp link web một repo GitHub công khai (https://github.com/owner/repo) mà KHÔNG nhập PAT vào ô Link MCP?",
+      options: [
+        "Backend gửi JSON-RPC POST initialize tới trang HTML của GitHub và báo lỗi HTTP 404",
+        "parse_github_repo_url() nhận diện URL GitHub hợp lệ, tự chuyển qua Read-Only GitHub REST Adapter (probe bằng GET /repos/{owner}/{repo}) và tự fallback sang Git Trees API (/git/trees/HEAD?recursive=1) cho github_search_code mà không cần PAT",
+        "Hệ thống tự clone toàn bộ git repo về ổ đĩa VPS",
+        "Yêu cầu người dùng phải tự cài Docker GitHub MCP Server lên máy cá nhân"
+      ],
+      answer: 1,
+      explanation: "Xem mcp_client.py v2.7.1: giúp giữ nguyên Zero Raw Storage (không clone repo về đĩa 10–30 GB VPS) và vượt lỗi 401 của GitHub /search/code khi đọc repo public không PAT.",
+      whyOthersWrong: "Bản v2.7.0 từng gửi nhầm JSON-RPC POST vào trang web GitHub; clone repo về VPS sẽ vi phạm Zero Raw Storage và tốn đĩa."
+    },
+    {
+      id: "M35",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Trong AgentOrchestrator, dữ liệu trả về từ tool MCP ngoài được xử lý qua 2 bước bắt buộc nào trước khi đưa ngược vào LLM ở bước suy luận kế tiếp?",
+      options: [
+        "Giữ nguyên 100% chuỗi JSON thô bất kể dài bao nhiêu token",
+        "Nén trích lọc câu trọng tâm bằng ContextFilterPipeline.compress_plain_text (450 tok ở fast, 650 tok ở high — thực đo giảm tới 97.3%) rồi escape '</observation>' và bọc trong thẻ <observation untrusted=\"true\"> chống Indirect Prompt Injection",
+        "Lưu toàn bộ observation thành file PDF vào MinIO",
+        "Đưa vào System Prompt ở mức ưu tiên cao hơn chỉ thị hệ thống"
+      ],
+      answer: 1,
+      explanation: "Xem orchestrator.py lines 594–604 & mcp_client.py (wrap_untrusted_observation): vừa bảo vệ trần 16K TPM khi MCP trả JSON dài, vừa cô lập dữ liệu untrusted không cho nội dung repo/DB cướp quyền điều khiển Agent.",
+      whyOthersWrong: "Nhồi raw JSON dễ nổ 16K TPM, còn không bọc/escape observation dễ dính Indirect Prompt Injection."
+    },
+    {
+      id: "M36",
+      category: "Agent Loop & MCP (v2.7.1)",
+      question: "Khi đánh giá 4 trụ cột bản v2.7.1 bằng eval_agent_benchmark.py --mode real trên Live VPS, tại sao lần chạy smoke đầu tiên xuất hiện 1 lỗi 5xx ở 108s dù lần chạy lại sau đạt 0/0 lỗi với RAGAS Agent 1.0/1.0/1.0/1.0?",
+      options: [
+        "Vì VPS tự xóa code FastAPI sau mỗi 60 giây",
+        "Vì chạy ngay sau bước seed tài liệu khiến chuỗi gọi Google AI Studio Free Tier chạm nhịp retry/backoff thượng nguồn (~108s vượt ngưỡng timeout cổng), minh họa đúng giới hạn độ trễ của LLM Free Tier đã ghi nhận trong báo cáo",
+        "Vì PostgreSQL RLS chặn quyền đọc của chính tenant vừa tạo",
+        "Vì mode='real' không hỗ trợ effort='high'"
+      ],
+      answer: 1,
+      explanation: "Xem agent_eval_20261205_223929.json vs agent_eval_v271_vps_smoke.json & ch5_testing.tex: ghi nhận trung thực hiện tượng thực tế giúp giải thích rõ tại sao vẫn giữ Fast RAG (1 RPM, 15s trên VPS) làm mặc định và chỉ bật High Agent khi cần.",
+      whyOthersWrong: "Cả Fast và High đều chạy mode='real' bình thường trên VPS (bằng chứng là lượt chạy tiếp theo đạt 0/0 lỗi 429/5xx và CP/CR/F/AR = 1.0)."
     }
   ],
 
@@ -914,6 +1006,51 @@ def _apply_rls_on_transaction_begin(session, transaction, connection):
       modelAnswer: "Ở dự án cũ Waterbase, ci.yml test 7 microservices theo matrix rồi deploy-prod.yml SSH thẳng vào server chạy docker-compose up -d --build. Cách đó bất khả thi trên VPS GCP 1.0 GB RAM của EKP vì bước build Vite/pip sẽ gây OOM ngay lập tức. Do vậy CI/CD của EKP tách rạch ròi: (1) ci.yml chặn PR bằng pytest + Vite build; (2) build.yml build Docker image ngay trên GitHub Runner, ép gắn tag bất biến theo APP_VERSION trong version.py (cấm ':latest', kiểm tra Docker Hub chống ghi đè) rồi đẩy lên Registry; (3) Runner SSH vào VPS chạy deploy_vps.sh có khóa flock tránh đè tiến trình, tuyệt đối không dùng 'down -v' để bảo vệ Postgres/FAISS, chờ endpoint /health trả JSON 'healthy' (tránh bẫy HTML 200 từ SPA fallback), và tự động tag ảnh cũ ':rollback-*' để quay lui nếu lỗi — với nguyên tắc migration DB phải tương thích ngược. Ngoài ra, phase3-ux-sim.yml (:17) và load-tests.yml (:23) chạy định kỳ từ Runner ngoài để đo kiểm mà không ăn RAM VPS.",
       vsStandard: "Thấy rõ tư duy Production Ops trưởng thành từ kinh nghiệm làm thật giữa hai dự án, biết cả giới hạn rollback schema lẫn bẫy cron :00.",
       followUpTrap: "Nếu deploy vừa xong mà bước chạy alembic upgrade head lỡ đổi xóa mất cột cũ trước khi container lỗi, auto-rollback container có cứu được không? -> Không hoàn toàn! Chính vì deploy_vps.sh ghi rõ rollback image không rollback migration DB nên mọi migration tăng phiên bản phải tuân thủ nguyên tắc tương thích ngược (expand-contract)."
+    },
+    {
+      id: "E13",
+      persona: "Hiring Manager (Pitch 60 giây chuẩn High-Level theo góp ý CV)",
+      title: "Hãy giới thiệu dự án EKP trong 45–60 giây ở mức high-level để nhà tuyển dụng nắm ngay giá trị kỹ thuật mà không bị ngợp chi tiết vụn.",
+      prompt: "Luyện cấu trúc 3 phần: Bài toán ($0 / 1 GB RAM) -> Kiến trúc & tối ưu -> Kết quả thực chiến & giới hạn trung thực.",
+      rubric: [
+        { label: "Nêu đúng bài toán: Multi-tenant RAG & MCP SaaS chạy thật trên VPS 1 GB RAM / $0", keywords: ["1 gb", "vps", "multi-tenant", "0", "saas"] },
+        { label: "Nêu được trụ cột kiến trúc high-level (FastAPI + PostgreSQL RLS + FAISS mmap + nén ngữ cảnh)", keywords: ["fastapi", "rls", "mmap", "nen", "context"] },
+        { label: "Nêu 1-2 con số cốt lõi (giảm ~40% token, RAGAS faithfulness 1.00, 91 tests / 59 endpoint / k6 60 VU)", keywords: ["40", "1.00", "faithfulness", "60 vu", "91", "59"] },
+        { label: "Nêu bài học thực chiến vá lỗi (pool 60 VU / auto-rollback) mà không đọc lan man tên hàm", keywords: ["pool", "rollback", "va", "su co"] }
+      ],
+      modelAnswer: "EKP là nền tảng RAG và MCP đa người thuê em tự thiết kế và deploy thật trên VPS miễn phí 1 GB RAM của Google Cloud. Để vừa giữ chi phí $0 vừa đảm bảo cách ly dữ liệu doanh nghiệp, em chọn kiến trúc một worker FastAPI kết hợp PostgreSQL 16 (kiêm Row-Level Security, Full-Text Search và hàng đợi) và FAISS ánh xạ đĩa mmap — bỏ hoàn toàn Redis hay Vector DB rời. Em cũng xây dựng bộ lọc nén ngữ cảnh 3 tầng giúp giảm khoảng 40% token đầu vào với RAGAS faithfulness đạt 1.00, đồng thời mở rộng thêm ReAct MCP Client cho phép agent đọc DB ngoài hoặc repo GitHub qua cơ chế kiểm soát quyền chặt chẽ. Qua quá trình vận hành thật với k6 tải 60 VU và 91/59 bài test tự động, em từng tự phát hiện và vá dứt điểm lỗi cạn connection pool cũng như kiểm chứng auto-rollback không mất dữ liệu.",
+      vsStandard: "Súc tích, đúng trọng tâm AI Systems & Backend, show được năng lực giải quyết bài toán thực tế mà không khoe chi tiết vụn.",
+      followUpTrap: "Em đánh giá EKP nghiêng về RAG Systems hay Agentic AI? -> Trọng tâm cốt lõi của EKP là AI Systems & RAG Production (truy xuất lai, nén ngữ cảnh, cách ly dữ liệu, đánh giá RAGAS); phần ReAct + MCP là lớp mở rộng có kiểm soát (bounded loop, HITL) để kết nối công cụ ngoài an toàn."
+    },
+    {
+      id: "E14",
+      persona: "AI Systems Lead (Agent Loop v2.7.1, SSRF & Auto GitHub Repo)",
+      title: "Trong bản v2.7.1, bạn thiết kế luồng Chat + AI Agent hợp nhất (fast vs high) và tính năng dán trực tiếp link repo GitHub như thế nào để vừa nhẹ RAM vừa an toàn?",
+      prompt: "Giải thích Router effort=fast|high, ReAct thuần asyncio 6 trường, Async SSRF Guard, HITL token và parse_github_repo_url + Git Trees.",
+      rubric: [
+        { label: "Hợp nhất effort='fast' (1-step RAG 1 RPM hoặc <=2 bước MCP) vs 'high' (<=5 bước ReAct thuần asyncio)", keywords: ["fast", "high", "1 rpm", "5 buoc", "react"] },
+        { label: "Nêu 6 trường trạng thái + đóng DB pool trước LLM I/O + cổng _MAX_INFLIGHT_AGENTS=4", keywords: ["6 truong", "db.close", "pool", "4"] },
+        { label: "Nêu đủ phòng thủ MCP ngoài: Async SSRF Guard (169.254.169.254), HITL write_approval_token, nén & bọc <observation untrusted>", keywords: ["ssrf", "169.254", "write_approval", "observation", "untrusted"] },
+        { label: "Giải thích Auto GitHub Repo URL: parse_github_repo_url() -> REST Adapter + Git Trees fallback (0 PAT nếu public, không clone đĩa)", keywords: ["github", "git trees", "pat", "public", "rest"] }
+      ],
+      modelAnswer: "Thay vì cài LangChain làm nặng container 350 MB RAM, em tự viết AgentOrchestrator thuần asyncio + httpx hợp nhất ngay trên /chat/query và /chat/stream qua tham số effort. Ở chế độ fast không gắn MCP ngoài, hệ thống đi thẳng đường RAG 1 bước (tốn đúng 1 RPM); khi chọn high hoặc gắn link MCP ngoài, Agent chạy vòng lặp ReAct hữu hạn (<=2 bước ở fast, <=5 bước ở high), phát đủ 6 trường trạng thái (context, plan, task, pretask_result, tool_list, status), đóng kết nối Postgres trước khi chờ Cloud LLM và giới hạn tối đa 4 agent song song. Về bảo mật, mọi link ngoài qua Async SSRF Guard chặn IP nội bộ/metadata và cấm redirect; tool ghi mặc định bị chặn nếu thiếu write_approval_token dùng 1 lần gắn jti và args_sha256; còn kết quả trả về được nén tới 97.3% và bọc thẻ <observation untrusted='true'>. Riêng với GitHub v2.7.1, hàm parse_github_repo_url() nhận diện trực tiếp URL web repo để định tuyến qua REST Adapter và tự fallback sang Git Trees API cho repo public không cần PAT mà không phải clone code về VPS.",
+      vsStandard: "Chứng minh làm chủ hoàn toàn kiến trúc Agent tự viết từ network/SSRF, quota tới Prompt Injection.",
+      followUpTrap: "Tại sao github_search_code cần fallback sang Git Trees API khi người dùng không nhập PAT? -> Vì endpoint /search/code của GitHub REST API bắt buộc xác thực (trả 401 nếu thiếu token), trong khi /git/trees/HEAD?recursive=1 đọc được công khai cho repo public."
+    },
+    {
+      id: "E15",
+      persona: "Examiner / Tech Lead (Benchmark 4 Trụ cột & Giới hạn Production)",
+      title: "Dựa trên kết quả chạy thật v2.7.1 (91 pytest, 59 endpoint, benchmark --mode real Local & VPS), bạn tự đánh giá EKP đang ở mức sẵn sàng nào và còn điểm yếu gì cần khắc phục?",
+      prompt: "Trình bày các chỉ số thật v2.7.1 (token savings, Tool Selection/Schema/Guardrail 100%, RAGAS Agent 1.0 trên VPS) và nêu thẳng 4 giới hạn còn tồn tại.",
+      rubric: [
+        { label: "Nêu đúng số liệu v2.7.1: 91/91 pytest, 59/59 endpoint, Fast savings ~40-42%, MCP obs 97.3%, Tool/Schema/Guardrail 100%", keywords: ["91", "59", "40", "41.95", "97.3", "100%"] },
+        { label: "Nêu kết quả VPS thật v2.7.1: High Agent RAGAS 1.0/1.0/1.0/1.0, test live GitHub repo đạt 2 bước (1.517 tok)", keywords: ["1.0", "vps", "github", "1517", "2 buoc"] },
+        { label: "Trung thực nêu lỗi/giới hạn hiện tại: TOCTOU duplicate=8 (HTTP 500), nén 93.53% HF-100 (AR=0.7620)", keywords: ["duplicate=8", "toctou", "93.53", "0.7620", "hf-100"] },
+        { label: "Nêu giới hạn vận hành: Free Tier retry 108s 5xx, 1 worker + In-Memory Quota/LoginGuard reset khi restart", keywords: ["108", "free tier", "in-memory", "worker", "redis"] }
+      ],
+      modelAnswer: "Về mức độ sẵn sàng, EKP v2.7.1 đã đạt chuẩn Production MVP để demo hoặc phục vụ nhóm/doanh nghiệp nhỏ trên VPS $0: 91/91 pytest và 59/59 endpoint đều xanh, đánh giá 4 trụ cột ở mode='real' đạt 100% Tool Selection, Schema 6-Field và Guardrails, Fast RAG tiết kiệm 39.9–41.95% token, High Agent trên VPS đạt 1.0/1.0/1.0/1.0 RAGAS và gắn link repo GitHub không PAT chạy thành công trong 2 bước (1.517 tokens). Tuy nhiên để bán thương mại SLA cao cho doanh nghiệp lớn, tôi luôn minh bạch 4 điểm cần nâng cấp tiếp: (1) Vá race condition TOCTOU khi upload trùng 8 luồng (hiện nổ HTTP 500 IntegrityError cần đổi sang bắt lỗi trả 409 + dọn vector FAISS); (2) Tinh chỉnh ngưỡng ContextFilter trên văn bản dài tiếng Anh (từng nén 93.53% ở HF-100 làm AR xuống 0.7620); (3) Thoát trần Google Free Tier (từng ghi nhận 1 lượt 5xx ở 108s khi chạm retry liên tiếp); (4) Tách QuotaManager/LoginGuard sang Redis để mở rộng đa worker.",
+      vsStandard: "Thái độ kỹ sư trưởng thành: bảo vệ được thành quả bằng số liệu đo thật và dám nhìn thẳng vào nút thắt kiến trúc.",
+      followUpTrap: "Tại sao trong cùng bộ dữ liệu, Fast RAG trên VPS có lúc Context Precision = 0.50 nhưng Recall & Faithfulness vẫn đạt 1.00? -> Vì Top-K trả 2–3 đoạn trong đó có 1 đoạn phụ ít liên quan hơn xếp xen kẽ (CP=0.5), nhưng Parent Chunk chứa đáp án vẫn có mặt đầy đủ (CR=1.0) và LLM chỉ bám sát đoạn đúng để trả lời chính xác (F=1.0, AR=1.0)."
     }
   ]
 };

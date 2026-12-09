@@ -95,7 +95,7 @@
             <th style="width:16%;">Khía cạnh</th>
             <th style="width:27%;">Waterbase (2024–2025)</th>
             <th style="width:27%;">ARQ-RAG (Paper AMI 2026)</th>
-            <th style="width:30%;">EKP v2.6.4 (2026)</th>
+            <th style="width:30%;">EKP v2.7.1 (2026)</th>
           </tr>
         </thead>
         <tbody>
@@ -124,7 +124,7 @@
             ${escapeHtml(item.standard)}
           </div>
           <div class="vs-col ekp">
-            <strong>Thiết kế Đặc thù của EKP v2.6.4</strong>
+            <strong>Thiết kế Đặc thù của EKP v2.7.1</strong>
             ${escapeHtml(item.ekp)}
           </div>
         </div>
@@ -567,10 +567,10 @@
       <div class="card" style="margin-top:1.1rem;">
         <h3 style="margin-top:0; color:var(--primary);">Tóm tắt 4 Điểm Đinh Cầm Tay Trước Giờ Phỏng Vấn</h3>
         <ul class="callout-list">
-          <li><strong>Trục 3 dự án trên CV:</strong> Waterbase = BaaS 7 microservices (>=3 GB RAM, JSON Rule Engine); ARQ-RAG = Rust SIMD 4-bit Dense Retrieval-only (2 GB RAM); EKP = SaaS RAG End-to-End 700 MB cap trên 1.0 GB RAM kế thừa <code>mmap</code> + nâng cấp bảo mật <code>FORCE RLS (NOBYPASSRLS)</code> &amp; <code>Zero Raw Storage</code>.</li>
-          <li><strong>MCP vs SKILL:</strong> MCP là "USB-C cho AI" (JSON-RPC 2.0 <code>initialize &rarr; tools/list &rarr; tools/call</code>) để AI gọi tool/dữ liệu ngoài; SKILL là "Sổ tay quy trình SOP" nạp 3 tầng (Progressive Disclosure) tránh tràn Context Window; Project Rules (<code>AGENTS.md</code>) là luật luôn bật.</li>
-          <li><strong>CI/CD &amp; Sự cố Production thật:</strong> Build Docker trên GitHub Actions gắn tag bất biến <code>APP_VERSION</code> (không build trên VPS 1 GB RAM như Waterbase), deploy qua <code>deploy_vps.sh</code> (<code>flock</code>, cấm <code>down -v</code>, health JSON 120s, auto-rollback <code>:rollback-*</code>); nhớ 3 chiến tích: v2.6.1 Alembic 38&gt;32 ký tự, v2.6.4 <code>db.close()</code> vá nghẽn pool 60 VU, HF-100 nén 93.53% (AR=0.7620) &amp; TOCTOU <code>duplicate=8</code>.</li>
-          <li><strong>Trung thực khoa học:</strong> Không nói dối số liệu; phân biệt rõ phần nào đo bằng <code>mode="real"</code> trên SQLite local (RAGAS không test RLS &amp; Sparse dùng <code>ILIKE</code> thay cho Postgres GIN <code>simple</code>) và phần nào đo trực tiếp trên VPS (k6 saturation, UX Sim, endpoint 59/59).</li>
+          <li><strong>Cách kể chuyện High-Level 60 giây (góp ý CV &amp; HR):</strong> Trình bày EKP ở mức kiến trúc &amp; kết quả: SaaS RAG &amp; MCP đa khách thuê trên VPS <strong>$0 / 1 GB RAM</strong>, nén ngữ cảnh tiết kiệm <strong>~40%</strong> token (RAGAS faithfulness/AR <strong>1.00</strong>), khóa Tenant ở DB Engine và mở rộng ReAct MCP Client — tránh sa đà đọc tên cờ hay file nội bộ ngay từ câu mở đầu.</li>
+          <li><strong>Trục 3 dự án trên CV:</strong> Waterbase = BaaS 7 microservices (>=3 GB RAM, JSON Rule Engine); ARQ-RAG = Rust SIMD 4-bit Dense Retrieval-only (2 GB RAM); EKP = SaaS RAG + Agent Loop End-to-End 700 MB cap trên 1.0 GB RAM kế thừa <code>mmap</code> + nâng cấp bảo mật <code>FORCE RLS (NOBYPASSRLS)</code>, <code>Zero Raw Storage</code> &amp; SSRF/HITL Guard.</li>
+          <li><strong>MCP, Agent Loop &amp; SKILL:</strong> EKP v2.7.1 vừa là <strong>MCP Server</strong> vừa là <strong>ReAct MCP Client</strong> thuần <code>asyncio</code> (không LangChain) hợp nhất <code>effort=fast|high</code> trên <code>/chat</code>, hỗ trợ gắn link MCP ngoài &amp; tự nhận diện link GitHub repo public qua <code>Git Trees</code>; tách bạch với <code>SKILL.md</code> (SOP Progressive Disclosure 3 tầng) và <code>AGENTS.md</code>.</li>
+          <li><strong>CI/CD, Kiểm chứng 4 Trụ cột &amp; Trung thực kỹ thuật:</strong> Build Docker trên GitHub Actions gắn tag bất biến <code>APP_VERSION</code> (v2.7.1), auto-rollback <code>:rollback-*</code>; đạt <strong>91/91 pytest</strong>, <strong>59/59 endpoint</strong>, <strong>100% Tool Selection / Schema / Guardrail</strong> (<code>--mode real</code> Local &amp; VPS), và minh bạch giới hạn tồn đọng (TOCTOU <code>duplicate=8</code>, nén 93.53% HF-100, retry 108s khi chạm Free Tier).</li>
         </ul>
       </div>`;
 
