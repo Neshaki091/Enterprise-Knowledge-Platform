@@ -29,7 +29,7 @@ from app.agent.orchestrator import AgentOrchestrator
 from app.core.config import settings
 from app.core.context import TenantContext
 from app.models.external_mcp_server import ExternalMCPServer
-from app.schemas.agent import AdHocMCPServerLink, AgentQueryRequest
+from app.schemas.agent import AdHocMCPServerLink, AgentLoopState, AgentQueryRequest
 from app.services.external_mcp_service import ExternalMCPService
 from app.services.quota_service import quota_manager
 
@@ -495,3 +495,51 @@ async def test_pasting_github_repo_url_routes_to_readonly_rest_adapter(db_sessio
     assert res.status == "completed"
     assert res.steps_executed == 2
     assert "backend/app/agent/mcp_client.py" in res.answer
+
+
+def test_build_step_prompt_strips_internal_tenant_metadata():
+    """Prompt gửi Cloud LLM không được rò rỉ tenant_id, user_id, allowed_departments hay URL MCP nội bộ."""
+    tenant_uuid = "11111111-1111-1111-1111-111111111111"
+    user_uuid = "22222222-2222-2222-2222-222222222222"
+    dept_uuid = "33333333-3333-3333-3333-333333333333"
+    connector_uuid = "44444444-4444-4444-4444-444444444444"
+    secret_url = "https://internal-mcp.example.com/private-endpoint"
+
+    full_context = {
+        "tenant_id": tenant_uuid,
+        "user_id": user_uuid,
+        "effort": "high",
+        "max_steps": 5,
+        "query": "Kiểm tra bảng hợp đồng",
+        "attached_mcp_servers": [{"name": "internal", "url": secret_url}],
+        "github_repo": "org/repo",
+        "db_connector_id": connector_uuid,
+        "allowed_departments": [dept_uuid],
+    }
+    tools = [
+        {
+            "server": "database_mcp",
+            "name": "query_enterprise_db",
+            "description": "Truy vấn DB nội bộ read-only",
+            "read_only": True,
+            "inputSchema": {"type": "object", "properties": {"sql_query": {"type": "string"}}, "required": ["sql_query"]},
+        }
+    ]
+
+    prompt_step1 = AgentOrchestrator.build_step_prompt(
+        AgentLoopState(step=1, context=full_context, plan=["P1"], task="T1", pretask_result=None, tool_list=tools, status="planning")
+    )
+    for sensitive in (tenant_uuid, user_uuid, dept_uuid, connector_uuid, secret_url, "allowed_departments", "attached_mcp_servers"):
+        assert sensitive not in prompt_step1
+    assert '"query": "Kiểm tra bảng hợp đồng"' in prompt_step1
+    assert '"effort": "high"' in prompt_step1
+    assert '"external_db_attached": true' in prompt_step1
+
+    prompt_step2 = AgentOrchestrator.build_step_prompt(
+        AgentLoopState(step=2, context=full_context, plan=["P1"], task="T2", pretask_result="<observation>ok</observation>", tool_list=tools, status="planning")
+    )
+    for sensitive in (tenant_uuid, user_uuid, dept_uuid, connector_uuid, secret_url):
+        assert sensitive not in prompt_step2
+    assert '"effort"' not in prompt_step2
+    assert '"max_steps"' not in prompt_step2
+    assert '"query": "Kiểm tra bảng hợp đồng"' in prompt_step2

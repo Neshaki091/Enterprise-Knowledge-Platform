@@ -5,6 +5,20 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 2.7.2 — 2026-12-09
+
+**Trạng thái:** đã code + pytest verification (nâng từ `2.7.1` lên `2.7.2`).
+
+### Tối ưu Context Prompt trong Agent Loop (giảm token & không rò rỉ metadata nội bộ)
+
+- **Vấn đề:** Ở mỗi vòng lặp suy luận (`build_step_prompt()`), `state.context` chứa các trường nội bộ (`tenant_id`, `user_id`, `allowed_departments`, URL `attached_mcp_servers`, `db_connector_id`) bị serialize trực tiếp vào prompt gửi lên Cloud LLM dù Backend đã tự cô lập quyền theo từng coroutine/SSE connection (`TenantContext`, PostgreSQL RLS `contextvars`, và `MCPClient.call_tool()`).
+- **Khắc phục kỹ thuật:**
+  - `backend/app/core/version.py`: nâng `APP_VERSION` từ `"2.7.1"` lên `"2.7.2"`.
+  - `backend/app/agent/orchestrator.py`: thêm `AgentOrchestrator._build_llm_context()` để lọc `[CONTEXT]` gửi tới LLM chỉ còn thông tin suy luận tối thiểu (`query`, `github_repo` nếu có, cờ `external_db_attached` thay cho UUID connector; chỉ giữ `effort`/`max_steps` ở bước 1 và bỏ ở các bước lặp tiếp theo). Toàn bộ `agent_context` đầy đủ vẫn được giữ lại trên `AgentLoopState` cho luồng SSE `agent_step` và audit trace nội bộ.
+  - `backend/tests/test_agent_loop_mcp.py`: bổ sung `test_build_step_prompt_strips_internal_tenant_metadata` xác minh prompt LLM ở các bước không chứa `tenant_id`, `user_id`, `allowed_departments`, `db_connector_id` hay URL MCP nội bộ.
+
+---
+
 ## 2.7.1 — 2026-12-05
 
 **Trạng thái:** đã code + pytest verification (nâng từ `2.7.0` lên `2.7.1`).

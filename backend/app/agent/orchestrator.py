@@ -100,8 +100,30 @@ class AgentOrchestrator:
         return steps, 650
 
     @classmethod
+    def _build_llm_context(cls, state: AgentLoopState) -> Dict[str, Any]:
+        """
+        Tạo `[CONTEXT]` tối giản gửi cho Cloud LLM: loại bỏ metadata nội bộ
+        (`tenant_id`, `user_id`, `allowed_departments`, URL `attached_mcp_servers`,
+        `db_connector_id`) vì Backend giữ cô lập & RLS theo từng coroutine.
+        """
+        raw_ctx = state.context or {}
+        llm_ctx: Dict[str, Any] = {}
+        if raw_ctx.get("query") is not None:
+            llm_ctx["query"] = raw_ctx["query"]
+        if state.step == 1:
+            if raw_ctx.get("effort"):
+                llm_ctx["effort"] = raw_ctx["effort"]
+            if raw_ctx.get("max_steps") is not None:
+                llm_ctx["max_steps"] = raw_ctx["max_steps"]
+        if raw_ctx.get("github_repo"):
+            llm_ctx["github_repo"] = raw_ctx["github_repo"]
+        if raw_ctx.get("db_connector_id"):
+            llm_ctx["external_db_attached"] = True
+        return llm_ctx
+
+    @classmethod
     def build_step_prompt(cls, state: AgentLoopState) -> str:
-        """Đóng gói đúng 6 trường (`context`, `plan`, `task`, `pretask_result`, `tool_list`, `status`) vào prompt."""
+        """Đóng gói 6 trường (`context` tối giản, `plan`, `task`, `pretask_result`, `tool_list`, `status`) vào prompt."""
         if state.step == 1:
             compact_tools = [
                 {
@@ -124,10 +146,11 @@ class AgentOrchestrator:
                 for t in state.tool_list
             ]
 
+        llm_context = cls._build_llm_context(state)
         return (
             f"[STATUS]: {state.status}\n"
             f"[STEP]: {state.step}\n"
-            f"[CONTEXT]: {json.dumps(state.context, ensure_ascii=False)}\n"
+            f"[CONTEXT]: {json.dumps(llm_context, ensure_ascii=False)}\n"
             f"[PLAN]: {json.dumps(state.plan, ensure_ascii=False)}\n"
             f"[TASK]: {state.task}\n"
             f"[PRETASK_RESULT]: {state.pretask_result or 'None (Bước khởi đầu)'}\n"
