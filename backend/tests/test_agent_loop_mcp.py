@@ -663,3 +663,34 @@ async def test_agent_loop_multi_model_fallback_gemini_to_gemma(monkeypatch):
     assert any("gemma-4-26b-a4b-it" in u for u in called_urls)
     assert seen_payloads[0]["generationConfig"].get("responseMimeType") == "application/json"
     assert "responseMimeType" not in seen_payloads[-1].get("generationConfig", {})
+
+
+@pytest.mark.asyncio
+async def test_unified_chat_agent_turns_are_saved_in_history(client: AsyncClient):
+    """Lượt hỏi đáp Agent Loop qua /chat/query và /chat/stream (effort=high) phải lưu vào /chat/history."""
+    token = await _register_token(client, "agent_history@example.com", "agent-history")
+    headers = {"Authorization": f"Bearer {token}"}
+    session_id = str(uuid.uuid4())
+
+    q_resp = await client.post(
+        "/api/v1/chat/query",
+        headers=headers,
+        json={"query": "Hỏi Agent query", "mode": "mock", "effort": "high", "session_id": session_id},
+    )
+    assert q_resp.status_code == 200
+    assert q_resp.json()["session_id"] == session_id
+
+    s_resp = await client.post(
+        "/api/v1/chat/stream",
+        headers=headers,
+        json={"query": "Hỏi Agent stream", "mode": "mock", "effort": "high", "session_id": session_id},
+    )
+    assert s_resp.status_code == 200
+    assert "event: done" in s_resp.text
+
+    hist_resp = await client.get(f"/api/v1/chat/history?session_id={session_id}", headers=headers)
+    assert hist_resp.status_code == 200
+    turns = hist_resp.json()["turns"]
+    queries = {t["query"] for t in turns}
+    assert "Hỏi Agent query" in queries
+    assert "Hỏi Agent stream" in queries

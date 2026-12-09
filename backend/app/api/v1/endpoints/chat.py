@@ -6,6 +6,7 @@ Router Endpoints cho Hỏi đáp Tri thức RAG (Chat Endpoints).
 
 import json
 import logging
+import time
 import uuid
 import zlib
 from datetime import datetime, timezone
@@ -18,8 +19,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.orchestrator import AgentOrchestrator
 from app.api.v1.endpoints.agent import _acquire_agent_slot, _release_agent_slot
+from app.core import rls
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.core.context import get_current_tenant_context, TenantContext
 from app.models.feedback import ChatFeedback
 from app.models.chat_history import ChatTurn
@@ -39,10 +41,80 @@ from app.services.chat_service import ChatService
 from app.services.streaming_service import StreamingChatService
 from app.services.chat_history_service import ChatHistoryService
 from app.services.chat_attachment_service import ChatAttachmentService
+from app.services.prompt_service import PromptService
 from app.services.telemetry_service import TelemetryService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+async def _persist_agent_turn(
+    *,
+    db: AsyncSession,
+    context: TenantContext,
+    session_id: uuid.UUID,
+    query: str,
+    answer: str,
+    effort: str,
+    mode: str,
+    tokens_used: int,
+    latency_ms: float,
+    llm_context: Optional[str] = None,
+) -> None:
+    """Lưu lượt hội thoại Agent Loop vào `chat_turns` (tách session ngắn trên PostgreSQL sau khi đã đóng pool)."""
+    if not settings.CHAT_HISTORY_ENABLED or not (answer or "").strip():
+        return
+
+    is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
+    new_memory = PromptService.build_fallback_memory(
+        query,
+        answer,
+        settings.CHAT_SESSION_MEMORY_TOKENS,
+    )
+    model_label = settings.llm_model_candidates[0] if mode in ("real", "hybrid") else mode
+
+    async def _save_with_session(target_db: AsyncSession) -> None:
+        await ChatHistoryService.record_turn(
+            target_db,
+            tenant_id=context.tenant_id,
+            user_id=context.user_id,
+            session_id=session_id,
+            query=query,
+            answer=answer,
+            contexts=[],
+            citations=[],
+            chunk_ids=[],
+            llm_context=llm_context,
+            model_name=model_label,
+            mode=f"agent_{effort}",
+            latency_ms=latency_ms,
+            input_tokens=max(0, int(tokens_used)),
+            compressed_tokens=0,
+            output_tokens=max(0, len(answer) // 4),
+            compression_savings_percent=0.0,
+            session_memory=new_memory,
+            has_attachment=False,
+        )
+        await target_db.commit()
+
+    if is_postgres:
+        tenant_tok = rls.current_tenant_id.set(str(context.tenant_id))
+        user_tok = rls.current_user_id.set(str(context.user_id))
+        bypass_tok = rls.rls_bypass.set(False)
+        try:
+            async with AsyncSessionLocal() as persist_db:
+                await _save_with_session(persist_db)
+        except Exception as exc:
+            logger.warning("Không thể lưu lịch sử Agent Loop trên PostgreSQL: %s", exc)
+        finally:
+            rls.rls_bypass.reset(bypass_tok)
+            rls.current_user_id.reset(user_tok)
+            rls.current_tenant_id.reset(tenant_tok)
+    else:
+        try:
+            await _save_with_session(db)
+        except Exception as exc:
+            logger.warning("Không thể lưu lịch sử Agent Loop: %s", exc)
 
 
 @router.post(
@@ -70,6 +142,8 @@ async def query_knowledge_base(
         return await ChatService.process_query(db, context, request)
 
     await _acquire_agent_slot()
+    started = time.perf_counter()
+    session_uuid = request.session_id or uuid.uuid4()
     try:
         agent_req = AgentQueryRequest(
             query=request.query,
@@ -80,10 +154,26 @@ async def query_knowledge_base(
             mcp_server_ids=request.mcp_server_ids,
         )
         agent_res = await AgentOrchestrator.run(request=agent_req, db=db, context=context)
+        last_obs = next(
+            (s.pretask_result for s in reversed(agent_res.trace) if s.pretask_result),
+            None,
+        )
+        await _persist_agent_turn(
+            db=db,
+            context=context,
+            session_id=session_uuid,
+            query=request.query,
+            answer=agent_res.answer,
+            effort=request.effort,
+            mode=agent_req.mode,
+            tokens_used=agent_res.tokens_used,
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+            llm_context=last_obs,
+        )
         return ChatQueryResponse(
             answer=agent_res.answer,
             query=request.query,
-            session_id=request.session_id or uuid.uuid4(),
+            session_id=session_uuid,
             retrieved_chunks=[],
             citations=[],
             attachment_sources=[],
@@ -139,8 +229,11 @@ async def stream_chat_endpoint(
         )
 
     await _acquire_agent_slot()
+    started = time.perf_counter()
+    session_uuid = request.session_id or uuid.uuid4()
 
     async def agent_event_generator():
+        last_obs: Optional[str] = None
         try:
             agent_req = AgentQueryRequest(
                 query=request.query,
@@ -157,7 +250,24 @@ async def stream_chat_endpoint(
                 is_disconnected=raw_request.is_disconnected,
             ):
                 event_name = evt["event"]
-                payload = json.dumps(evt["data"], ensure_ascii=False)
+                evt_data = dict(evt["data"]) if isinstance(evt["data"], dict) else evt["data"]
+                if event_name == "agent_step" and isinstance(evt_data, dict) and evt_data.get("pretask_result"):
+                    last_obs = evt_data["pretask_result"]
+                if event_name == "done" and isinstance(evt_data, dict):
+                    evt_data["session_id"] = str(session_uuid)
+                    await _persist_agent_turn(
+                        db=db,
+                        context=context,
+                        session_id=session_uuid,
+                        query=request.query,
+                        answer=str(evt_data.get("answer") or ""),
+                        effort=request.effort,
+                        mode=agent_req.mode,
+                        tokens_used=int(evt_data.get("tokens_used") or 0),
+                        latency_ms=(time.perf_counter() - started) * 1000.0,
+                        llm_context=last_obs,
+                    )
+                payload = json.dumps(evt_data, ensure_ascii=False)
                 yield f"event: {event_name}\ndata: {payload}\n\n"
         except HTTPException as exc:
             err_payload = json.dumps(

@@ -5,9 +5,23 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.0.2 — 2026-12-09
+
+**Trạng thái:** đã code + pytest verification (nâng từ `3.0.1` lên `3.0.2`).
+
+### Lưu lịch sử hội thoại Agent Loop vào `chat_turns`
+
+- **Vấn đề:** Khi `/api/v1/chat/query` hoặc `/api/v1/chat/stream` rẽ sang nhánh `AgentOrchestrator` (`effort="high"` hoặc gắn link MCP ngoài), hệ thống chưa ghi lượt hỏi đáp vào bảng `chat_turns` nên lịch sử Agent không hiển thị lại trong `/api/v1/chat/history` sau khi tải lại trang.
+- **Khắc phục:**
+  - `backend/app/api/v1/endpoints/chat.py`: thêm `_persist_agent_turn()` gọi `ChatHistoryService.record_turn()` (tách session PostgreSQL ngắn sau khi đóng pool chính, gắn lại `rls` contextvars) cho cả `/chat/query` lẫn sự kiện `done` của `/chat/stream`, trả kèm `session_id` và tạo `session_memory` cho câu hỏi nối tiếp.
+  - `backend/tests/test_agent_loop_mcp.py`: thêm `test_unified_chat_agent_turns_are_saved_in_history`.
+  - `backend/app/core/version.py`: nâng `APP_VERSION = "3.0.2"`.
+
+---
+
 ## 3.0.1 — 2026-12-09
 
-**Trạng thái:** đã code + pytest verification (nâng từ `3.0.0` lên `3.0.1`).
+**Trạng thái:** đã build/deploy + pytest verification (nâng từ `3.0.0` lên `3.0.1`).
 
 ### Sửa lỗi gọi Gemma 4 26B trong Agent Loop, lọc `• Question:` & Multi-Model Fallback
 
