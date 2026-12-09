@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 ENV PATH=/root/.cargo/bin:$PATH
 
-COPY rust_core /rust_build/rust_core
+COPY backend/rust_core /rust_build/rust_core
 RUN cd /rust_build/rust_core && maturin build --release --out /wheels
 
 # STAGE 1: Python dependency builder stage
@@ -62,8 +62,9 @@ COPY --chown=appuser:appgroup scripts/export_ragas_dataset.py /app/scripts/expor
 COPY --chown=appuser:appgroup scripts/prune_chat_history.py /app/scripts/prune_chat_history.py
 COPY --chown=appuser:appgroup scripts/prune_chat_attachments.py /app/scripts/prune_chat_attachments.py
 
-# Tạo thư mục lưu trữ index vector FAISS với quyền ghi
-RUN mkdir -p /app/backend/storage/indexes && \
+# Tạo thư mục lưu trữ index vector FAISS với quyền ghi (và bỏ source rust_core khỏi runtime)
+RUN rm -rf /app/backend/rust_core && \
+    mkdir -p /app/backend/storage/indexes && \
     chmod +x /app/scripts/docker_entrypoint.sh && \
     chown -R appuser:appgroup /app/backend/storage
 

@@ -25,14 +25,14 @@ jobs:
       uses: dtolnay/rust-toolchain@stable
 
     - name: Run Rust Unit Tests
-      working-directory: rust_core
+      working-directory: backend/rust_core
       run: cargo test --lib
 
     - name: Install Python Dependencies & Build Rust Wheel
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt aiosqlite greenlet "maturin>=1.7,<2.0"
-        (cd rust_core && maturin build --release --out /tmp/ekp_wheels)
+        (cd backend/rust_core && maturin build --release --out /tmp/ekp_wheels)
         pip install /tmp/ekp_wheels/*.whl
 
     - name: Run Pytest Test Suite (with Rust ekp_native)

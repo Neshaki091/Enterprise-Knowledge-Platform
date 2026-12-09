@@ -37,6 +37,6 @@ frontend/playwright-report
 frontend/test-results
 node_modules
 tmp_f2_test
-rust_core/target
-rust_core/*.pyd
-rust_core/*.so
+backend/rust_core/target
+backend/rust_core/*.pyd
+backend/rust_core/*.so

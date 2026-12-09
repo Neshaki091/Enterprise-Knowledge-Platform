@@ -80,9 +80,9 @@ endpoint_test/ENDPOINT_TEST_REPORT.md
 *.key
 
 # Rust build artifacts
-rust_core/target/
-rust_core/*.pyd
-rust_core/*.so
+backend/rust_core/target/
+backend/rust_core/*.pyd
+backend/rust_core/*.so
 *.log
 phase3_ux_sim/_asgi_faiss/
 phase3_ux_sim/reports/
