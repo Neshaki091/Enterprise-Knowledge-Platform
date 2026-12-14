@@ -5,6 +5,20 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.1.2 — 2026-12-14
+
+**Trạng thái:** đã code + pytest (`101` tests) + frontend build (nâng từ `3.1.1` lên `3.1.2`).
+
+### Phân trang Cursor 20 lượt cho Lịch sử Chat & Trải nghiệm Cuộn kiểu Messenger
+
+- **Backend (`backend/app/schemas/chat.py`, `backend/app/services/chat_history_service.py`, `backend/app/api/v1/endpoints/chat.py`):**
+  - `GET /api/v1/chat/history` mặc định `limit = 20` (thay cho `50`) và bổ sung keyset cursor `(before_created_at, before_id)` cùng `has_more`, `next_before_created_at`, `next_before_id` để phân trang không trùng/sót kể cả khi nhiều lượt trùng timestamp.
+- **Frontend (`frontend/src/lib/types.ts`, `frontend/src/lib/api.ts`, `frontend/src/pages/ChatPage.tsx`):**
+  - Tải 20 lượt gần nhất khi mở tab Trợ lý tri thức và cuộn thẳng xuống tin mới nhất ở đáy (`useLayoutEffect`).
+  - Cuộn lên gần đỉnh (`scrollTop < 72`) hoặc bấm **"Xem 20 lượt cũ hơn"** để nạp tiếp từng trang 20 lượt và giữ nguyên vị trí đang đọc.
+
+---
+
 ## 3.1.1 — 2026-12-14
 
 **Trạng thái:** fallback an toàn từ `3.1.0` về tập tính năng ổn định `3.0.3` (chỉ gỡ Google Workspace OAuth2).

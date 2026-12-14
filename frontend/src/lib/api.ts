@@ -163,9 +163,18 @@ export const searchApi = {
 export const chatApi = {
   query: (payload: ChatQueryRequest): Promise<ChatQueryResponse> =>
     request<ChatQueryResponse>("/api/v1/chat/query", { method: "POST", body: payload }),
-  history: (sessionId?: string, limit = 50): Promise<ChatHistoryResponse> =>
+  history: (
+    sessionId?: string,
+    limit = 20,
+    before?: { beforeCreatedAt?: string; beforeId?: string },
+  ): Promise<ChatHistoryResponse> =>
     request<ChatHistoryResponse>(
-      withQuery("/api/v1/chat/history", { session_id: sessionId, limit }),
+      withQuery("/api/v1/chat/history", {
+        session_id: sessionId,
+        limit,
+        before_created_at: before?.beforeCreatedAt,
+        before_id: before?.beforeId,
+      }),
     ),
   rollback: (sessionId: string): Promise<ChatRollbackResponse> =>
     request<ChatRollbackResponse>("/api/v1/chat/rollback", {

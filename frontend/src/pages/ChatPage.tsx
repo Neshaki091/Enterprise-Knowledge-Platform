@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Link2, Plus, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
@@ -30,6 +30,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DocumentDetailDialog } from "@/components/knowledge/document-detail-dialog";
+
+const HISTORY_PAGE_SIZE = 20;
 
 const EXAMPLE_QUESTIONS = [
   "Tóm tắt quy trình nghỉ phép của nhân viên",
@@ -153,6 +155,12 @@ export function ChatPage() {
   const [clock, setClock] = useState(Date.now());
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
+  const [nextCursor, setNextCursor] = useState<{
+    beforeCreatedAt: string;
+    beforeId?: string;
+  } | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
@@ -167,6 +175,8 @@ export function ChatPage() {
   const [linkToken, setLinkToken] = useState("");
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const forceScrollBottomRef = useRef(false);
+  const prependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const tenantId = me?.tenant_id;
 
@@ -214,6 +224,11 @@ export function ChatPage() {
     setCooldownUntil(null);
     setSessionId(null);
     setHistoryLoading(false);
+    setHasMoreHistory(false);
+    setLoadingOlderHistory(false);
+    setNextCursor(null);
+    forceScrollBottomRef.current = false;
+    prependAnchorRef.current = null;
     setAttachments([]);
   }, [tenantId, me?.user_id]);
 
@@ -229,17 +244,30 @@ export function ChatPage() {
     setSessionId(stored);
   }, [tenantId, me?.user_id]);
 
-  // Nạp lại các lượt đã lưu của phiên hiện tại (chỉ khi người dùng chưa gửi lượt mới).
+  // Nạp lại 20 lượt gần nhất của phiên hiện tại (mở tab là cuộn thẳng tới tin mới nhất).
   useEffect(() => {
     if (!sessionId) return;
     let cancelled = false;
     setHistoryLoading(true);
     chatApi
-      .history(sessionId, 50)
+      .history(sessionId, HISTORY_PAGE_SIZE)
       .then((response) => {
         if (cancelled) return;
         const loaded = historyToEntries(response.turns ?? []);
-        setEntries((current) => (current.length === 0 ? loaded : current));
+        setHasMoreHistory(Boolean(response.has_more));
+        setNextCursor(
+          response.has_more && response.next_before_created_at
+            ? {
+                beforeCreatedAt: response.next_before_created_at,
+                beforeId: response.next_before_id ?? undefined,
+              }
+            : null,
+        );
+        setEntries((current) => {
+          if (current.length > 0) return current;
+          forceScrollBottomRef.current = true;
+          return loaded;
+        });
       })
       .catch((error) => {
         if (!cancelled) {
@@ -253,6 +281,50 @@ export function ChatPage() {
       cancelled = true;
     };
   }, [sessionId]);
+
+  const loadOlderHistory = async (): Promise<void> => {
+    if (
+      !sessionId ||
+      !hasMoreHistory ||
+      loadingOlderHistory ||
+      historyLoading ||
+      !nextCursor?.beforeCreatedAt
+    ) {
+      return;
+    }
+    setLoadingOlderHistory(true);
+    try {
+      const response = await chatApi.history(sessionId, HISTORY_PAGE_SIZE, nextCursor);
+      const older = historyToEntries(response.turns ?? []);
+      const container = scrollRef.current;
+      if (container && older.length > 0) {
+        prependAnchorRef.current = {
+          scrollHeight: container.scrollHeight,
+          scrollTop: container.scrollTop,
+        };
+      }
+      setHasMoreHistory(Boolean(response.has_more));
+      setNextCursor(
+        response.has_more && response.next_before_created_at
+          ? {
+              beforeCreatedAt: response.next_before_created_at,
+              beforeId: response.next_before_id ?? undefined,
+            }
+          : null,
+      );
+      if (older.length > 0) {
+        setEntries((current) => {
+          const existingIds = new Set(current.map((item) => item.id));
+          const uniqueOlder = older.filter((item) => !existingIds.has(item.id));
+          return [...uniqueOlder, ...current];
+        });
+      }
+    } catch (error) {
+      toast.error(describeApiError(error, "Không tải thêm được tin nhắn cũ."));
+    } finally {
+      setLoadingOlderHistory(false);
+    }
+  };
 
   // Nạp danh sách tài liệu đính kèm còn hạn của phiên (chỉ metadata, không nội dung).
   useEffect(() => {
@@ -276,9 +348,23 @@ export function ChatPage() {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
+
+    const anchor = prependAnchorRef.current;
+    if (anchor) {
+      prependAnchorRef.current = null;
+      container.scrollTop = container.scrollHeight - anchor.scrollHeight + anchor.scrollTop;
+      return;
+    }
+
+    if (forceScrollBottomRef.current) {
+      forceScrollBottomRef.current = false;
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+
     const nearBottom =
       container.scrollHeight - container.scrollTop - container.clientHeight < 220;
     if (nearBottom) container.scrollTop = container.scrollHeight;
@@ -376,6 +462,7 @@ export function ChatPage() {
       firstTokenMs: null,
     };
 
+    forceScrollBottomRef.current = true;
     setEntries((current) => [...current, userEntry, assistantEntry]);
     setInput("");
 
@@ -466,6 +553,11 @@ export function ChatPage() {
     setTarget(null);
     setCooldownUntil(null);
     setHistoryLoading(false);
+    setHasMoreHistory(false);
+    setLoadingOlderHistory(false);
+    setNextCursor(null);
+    forceScrollBottomRef.current = false;
+    prependAnchorRef.current = null;
     setAttachments([]);
     setInput("");
   };
@@ -701,9 +793,40 @@ export function ChatPage() {
 
         <div
           ref={scrollRef}
+          onScroll={(event) => {
+            if (
+              event.currentTarget.scrollTop < 72 &&
+              hasMoreHistory &&
+              !loadingOlderHistory &&
+              !historyLoading &&
+              !forceScrollBottomRef.current
+            ) {
+              void loadOlderHistory();
+            }
+          }}
           className="scrollbar-thin min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4 sm:px-4"
           aria-live="polite"
         >
+          {hasMoreHistory && entries.length > 0 ? (
+            <div className="flex justify-center pb-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadOlderHistory()}
+                disabled={loadingOlderHistory}
+                className="h-7 rounded-full border-hairline bg-card/70 px-3 text-[11px] text-muted-foreground hover:text-foreground"
+              >
+                {loadingOlderHistory ? (
+                  <>
+                    <Spinner /> Đang tải 20 lượt cũ hơn…
+                  </>
+                ) : (
+                  "Xem 20 lượt cũ hơn"
+                )}
+              </Button>
+            </div>
+          ) : null}
           {historyLoading && entries.length === 0 ? (
             <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-xs text-muted-foreground">
               <Spinner /> Đang tải lịch sử hội thoại…

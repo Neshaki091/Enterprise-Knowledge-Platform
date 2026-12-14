@@ -256,6 +256,9 @@ export interface ChatHistoryTurn {
 export interface ChatHistoryResponse {
   total: number;
   turns: ChatHistoryTurn[];
+  has_more?: boolean;
+  next_before_created_at?: string | null;
+  next_before_id?: string | null;
 }
 
 export interface ChatRollbackResponse {

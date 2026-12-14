@@ -122,9 +122,12 @@ class ChatHistoryTurn(BaseModel):
 
 
 class ChatHistoryResponse(BaseModel):
-    """Danh sách lượt hội thoại gần nhất của chính người dùng hiện tại."""
+    """Danh sách lượt hội thoại gần nhất của chính người dùng hiện tại (hỗ trợ phân trang cursor)."""
     total: int
     turns: List[ChatHistoryTurn]
+    has_more: bool = False
+    next_before_created_at: Optional[Any] = None
+    next_before_id: Optional[uuid.UUID] = None
 
 
 class ChatRollbackRequest(BaseModel):

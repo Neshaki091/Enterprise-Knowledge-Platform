@@ -4,9 +4,9 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -189,18 +189,41 @@ class ChatHistoryService:
         tenant_id: uuid.UUID,
         user_id: uuid.UUID,
         session_id: Optional[uuid.UUID] = None,
-        limit: int = 50,
-    ) -> List[ChatTurn]:
-        """Lịch sử của chính người dùng; RLS vẫn là lớp bảo vệ thứ hai."""
+        limit: int = 20,
+        before_created_at: Optional[datetime] = None,
+        before_id: Optional[uuid.UUID] = None,
+    ) -> Tuple[List[ChatTurn], bool]:
+        """Lấy tối đa `limit` lượt mới nhất của user (hỗ trợ keyset cursor `before_*`)."""
+        safe_limit = max(1, min(limit, 200))
         stmt = select(ChatTurn).where(
             ChatTurn.tenant_id == tenant_id,
             ChatTurn.user_id == user_id,
         )
         if session_id is not None:
             stmt = stmt.where(ChatTurn.session_id == session_id)
-        stmt = stmt.order_by(ChatTurn.created_at.desc()).limit(max(1, min(limit, 200)))
-        result = await db.execute(stmt)
-        return list(result.scalars().all())
+
+        if before_created_at is not None:
+            cursor_ts = before_created_at
+            bind = db.get_bind()
+            if bind is not None and bind.dialect.name == "sqlite" and cursor_ts.tzinfo is not None:
+                cursor_ts = cursor_ts.astimezone(timezone.utc).replace(tzinfo=None)
+            if before_id is not None:
+                stmt = stmt.where(
+                    or_(
+                        ChatTurn.created_at < cursor_ts,
+                        and_(
+                            ChatTurn.created_at == cursor_ts,
+                            ChatTurn.id < before_id,
+                        ),
+                    )
+                )
+            else:
+                stmt = stmt.where(ChatTurn.created_at < cursor_ts)
+
+        stmt = stmt.order_by(ChatTurn.created_at.desc(), ChatTurn.id.desc()).limit(safe_limit + 1)
+        rows = list((await db.execute(stmt)).scalars().all())
+        has_more = len(rows) > safe_limit
+        return rows[:safe_limit], has_more
 
     @staticmethod
     async def list_recent_turns(

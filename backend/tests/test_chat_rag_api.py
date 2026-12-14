@@ -503,3 +503,67 @@ async def test_chat_follow_up_receives_session_memory(client: AsyncClient, monke
     # lượt sau nhận memory thay vì raw history.
     assert "14 ngày" in captured["session_memory"]
     assert captured["history"] == ""
+
+
+@pytest.mark.asyncio
+async def test_chat_history_cursor_pagination_20_turns(client: AsyncClient, db_session):
+    """GET /chat/history mặc định trả 20 lượt mới nhất và phân trang cursor không trùng/sót."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from app.models.user import User
+    from app.models.membership import Membership
+    from app.services.chat_history_service import ChatHistoryService
+
+    token = await register_and_get_token(client, "pager_user@acme.com", "Pager Corp", "pager-corp")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    user = (await db_session.execute(select(User).where(User.email == "pager_user@acme.com"))).scalar_one()
+    membership = (await db_session.execute(select(Membership).where(Membership.user_id == user.id))).scalar_one()
+
+    session_id = uuid.uuid4()
+    base_time = datetime(2026, 12, 14, 10, 0, 0, tzinfo=timezone.utc)
+    for idx in range(25):
+        turn = await ChatHistoryService.record_turn(
+            db_session,
+            tenant_id=membership.tenant_id,
+            user_id=user.id,
+            session_id=session_id,
+            query=f"Câu hỏi số {idx:02d}",
+            answer=f"Trả lời số {idx:02d}",
+            mode="hybrid",
+        )
+        assert turn is not None
+        # Tạo cả trường hợp trùng timestamp (mỗi nhóm 2 lượt) để test tie-breaker `id`.
+        turn.created_at = base_time + timedelta(seconds=idx // 2)
+    await db_session.commit()
+
+    page1 = await client.get(f"/api/v1/chat/history?session_id={session_id}", headers=headers)
+    assert page1.status_code == 200
+    data1 = page1.json()
+    assert data1["total"] == 20
+    assert data1["has_more"] is True
+    assert data1["next_before_created_at"] is not None
+    assert data1["next_before_id"] is not None
+
+    page2 = await client.get(
+        "/api/v1/chat/history",
+        params={
+            "session_id": str(session_id),
+            "before_created_at": data1["next_before_created_at"],
+            "before_id": data1["next_before_id"],
+        },
+        headers=headers,
+    )
+    assert page2.status_code == 200
+    data2 = page2.json()
+    assert data2["total"] == 5
+    assert data2["has_more"] is False
+    assert data2["next_before_created_at"] is None
+    assert data2["next_before_id"] is None
+
+    seen_ids = [t["id"] for t in data1["turns"]] + [t["id"] for t in data2["turns"]]
+    assert len(seen_ids) == 25
+    assert len(set(seen_ids)) == 25
+    # Lượt mới nhất (24) đứng đầu page 1; nhóm timestamp cũ nhất (00/01) đứng cuối page 2.
+    assert data1["turns"][0]["query"] == "Câu hỏi số 24"
+    assert data2["turns"][-1]["query"] in {"Câu hỏi số 00", "Câu hỏi số 01"}

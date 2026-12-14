@@ -498,23 +498,34 @@ async def export_chat_traces(
 @router.get(
     "/history",
     response_model=ChatHistoryResponse,
-    summary="Lịch sử các lượt hỏi-đáp của chính người dùng (phục vụ kiểm tra và RAGAS)",
+    summary="Lịch sử các lượt hỏi-đáp của chính người dùng (hỗ trợ phân trang cursor 20 lượt/trang)",
 )
 async def get_chat_history(
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(20, ge=1, le=200),
     session_id: Optional[uuid.UUID] = None,
+    before_created_at: Optional[datetime] = None,
+    before_id: Optional[uuid.UUID] = None,
     context: TenantContext = Depends(get_current_tenant_context),
     db: AsyncSession = Depends(get_db),
 ):
-    """Trả các lượt gần nhất của user hiện tại; RLS tenant vẫn được áp ở tầng DB."""
-    turns = await ChatHistoryService.list_turns(
+    """Trả tối đa `limit` lượt mới nhất của user (hoặc cũ hơn cursor); RLS tenant vẫn áp ở tầng DB."""
+    turns, has_more = await ChatHistoryService.list_turns(
         db,
         tenant_id=context.tenant_id,
         user_id=context.user_id,
         session_id=session_id,
         limit=limit,
+        before_created_at=before_created_at,
+        before_id=before_id,
     )
-    return ChatHistoryResponse(total=len(turns), turns=turns)
+    oldest = turns[-1] if (has_more and turns) else None
+    return ChatHistoryResponse(
+        total=len(turns),
+        turns=turns,
+        has_more=has_more,
+        next_before_created_at=oldest.created_at if oldest is not None else None,
+        next_before_id=oldest.id if oldest is not None else None,
+    )
 
 
 @router.post(
