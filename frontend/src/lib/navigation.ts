@@ -5,6 +5,7 @@ import {
   FileStack,
   LayoutDashboard,
   MessageSquareText,
+  Plug,
   Search,
   ShieldCheck,
   Users,
@@ -33,6 +34,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { label: "Trợ lý tri thức", to: "/chat", icon: MessageSquareText },
       { label: "Tìm kiếm lai", to: "/search", icon: Search },
       { label: "Kho tài liệu", to: "/documents", icon: FileStack },
+      { label: "Tích hợp Google", to: "/integrations", icon: Plug },
     ],
   },
   {

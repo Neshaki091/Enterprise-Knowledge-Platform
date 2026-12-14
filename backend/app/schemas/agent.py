@@ -127,6 +127,14 @@ class AgentQueryRequest(BaseModel):
         default=None,
         description="JWT dùng một lần do server ký xác nhận Human-in-the-Loop cho phép gọi 1 tool ghi cụ thể.",
     )
+    google_workspace_mode: Literal["auto", "on", "off"] = Field(
+        default="auto",
+        description="'auto': tự nhận diện ý định Google; 'on': luôn nạp Google tools nếu đã OAuth; 'off': tắt Google.",
+    )
+    ephemeral_privacy: bool = Field(
+        default=False,
+        description="Bật để không lưu lượt hỏi-đáp này vào DB lịch sử chat.",
+    )
 
 
 class AgentWriteApprovalRequest(BaseModel):
@@ -155,3 +163,5 @@ class AgentQueryResponse(BaseModel):
     steps_executed: int
     tokens_used: int
     trace: List[AgentLoopState] = Field(default_factory=list)
+    pending_approval: Optional[Dict[str, Any]] = None
+    used_google_mcp: bool = False

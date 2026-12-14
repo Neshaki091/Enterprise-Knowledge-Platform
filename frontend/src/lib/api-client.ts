@@ -14,6 +14,7 @@ import type {
   ChatQueryRequest,
   ChatStreamDone,
   CompressionStats,
+  PendingWriteApproval,
   SearchResultItem,
   TokenResponse,
 } from "./types";
@@ -251,6 +252,7 @@ export interface ChatStreamCallbacks {
   onChunks?: (chunks: SearchResultItem[], stats: CompressionStats) => void;
   onCitations?: (citations: ChatCitation[]) => void;
   onAgentStep?: (stepState: AgentLoopState) => void;
+  onApprovalRequired?: (approval: PendingWriteApproval) => void;
   onToken?: (token: string) => void;
   onDone?: (done: ChatStreamDone) => void;
   onAgentDone?: (done: AgentDoneEvent) => void;
@@ -281,6 +283,10 @@ export async function streamChat(
       }
       if (eventName === "agent_step") {
         callbacks.onAgentStep?.(raw as unknown as AgentLoopState);
+        return;
+      }
+      if (eventName === "approval_required") {
+        callbacks.onApprovalRequired?.(raw as unknown as PendingWriteApproval);
         return;
       }
       if (eventName === "token" && typeof raw.text === "string") {
@@ -336,6 +342,7 @@ export async function openSseStream(
 
 export interface AgentStreamCallbacks {
   onStep?: (stepState: AgentLoopState) => void;
+  onApprovalRequired?: (approval: PendingWriteApproval) => void;
   onToolResult?: (result: { server: string; name: string; ok: boolean; blocked: boolean; observation: string }) => void;
   onToken?: (text: string) => void;
   onDone?: (done: AgentDoneEvent) => void;
@@ -385,6 +392,8 @@ export async function streamAgent(
 
     if (eventName === "agent_step") {
       callbacks.onStep?.(parsed as unknown as AgentLoopState);
+    } else if (eventName === "approval_required") {
+      callbacks.onApprovalRequired?.(parsed as unknown as PendingWriteApproval);
     } else if (eventName === "tool_result") {
       callbacks.onToolResult?.(parsed as { server: string; name: string; ok: boolean; blocked: boolean; observation: string });
     } else if (eventName === "token" && typeof parsed.text === "string") {

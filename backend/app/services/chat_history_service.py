@@ -146,12 +146,14 @@ class ChatHistoryService:
         compression_savings_percent: float = 0.0,
         session_memory: Optional[str] = None,
         has_attachment: bool = False,
+        is_private_context: bool = False,
     ) -> Optional[ChatTurn]:
         """Lưu lượt chat; dùng savepoint để lỗi trace không rollback nghiệp vụ chat."""
         if not settings.CHAT_HISTORY_ENABLED or not (query or "").strip() or not (answer or "").strip():
             return None
 
         memory_value = (session_memory or "").strip()
+        is_priv = bool(is_private_context)
         turn = ChatTurn(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -161,7 +163,7 @@ class ChatHistoryService:
             contexts=contexts or [],
             citations=citations or [],
             chunk_ids=chunk_ids or [],
-            llm_context=llm_context,
+            llm_context=None if is_priv else llm_context,
             model_name=model_name,
             mode=mode,
             latency_ms=round(float(latency_ms), 2),
@@ -172,6 +174,7 @@ class ChatHistoryService:
             compression_savings_percent=round(float(compression_savings_percent), 2),
             session_memory=memory_value[:4000] if memory_value else None,
             has_attachment=bool(has_attachment),
+            is_private_context=is_priv,
         )
         try:
             async with db.begin_nested():
@@ -360,8 +363,9 @@ class ChatHistoryService:
                 ChatTurn.created_at >= start,
                 ChatTurn.created_at < end,
                 ChatTurn.answer != "",
-                # Tuyệt đối không đưa lượt có tài liệu đính kèm private vào dataset chung.
+                # Tuyệt đối không đưa lượt có tài liệu đính kèm riêng hoặc Google cá nhân vào dataset Admin.
                 ChatTurn.has_attachment.is_(False),
+                ChatTurn.is_private_context.is_(False),
             )
             .order_by(ChatTurn.created_at.asc(), ChatTurn.id.asc())
             .limit(max(1, min(limit, 500)))
@@ -406,7 +410,7 @@ class ChatHistoryService:
                 "model": turn.model_name,
                 "mode": turn.mode,
                 "created_at": turn.created_at.isoformat() if turn.created_at else None,
-                "llm_context": turn.llm_context,
+                "llm_context": None if (turn.has_attachment or turn.is_private_context) else turn.llm_context,
                 "retrieved_context_count": len(context_texts),
                 "latency_ms": turn.latency_ms,
                 "ttfb_ms": turn.ttfb_ms,
@@ -417,9 +421,10 @@ class ChatHistoryService:
                     "compression_savings_percent": turn.compression_savings_percent,
                 },
                 # Metadata phục vụ phân tích multi-turn; memory KHÔNG nằm trong retrieved_contexts.
-                # Lượt private đã bị lọc khỏi export, nhưng vẫn che memory để phòng thủ nhiều lớp.
+                # Lượt private đã bị lọc khỏi export, nhưng vẫn che memory/llm_context để phòng thủ nhiều lớp.
                 "has_attachment": bool(turn.has_attachment),
-                "session_memory": None if turn.has_attachment else turn.session_memory,
+                "is_private_context": bool(turn.is_private_context),
+                "session_memory": None if (turn.has_attachment or turn.is_private_context) else turn.session_memory,
                 "feedback_rating": turn.feedback_rating,
             },
         }

@@ -7,6 +7,8 @@ import { WorkspacePage } from "@/pages/WorkspacePage";
 import { ChatPage } from "@/pages/ChatPage";
 import { SearchPage } from "@/pages/SearchPage";
 import { DocumentsPage } from "@/pages/DocumentsPage";
+import { GoogleOAuthCallbackPage } from "@/pages/GoogleOAuthCallbackPage";
+import { IntegrationsPage } from "@/pages/IntegrationsPage";
 import { TeamPage } from "@/pages/TeamPage";
 import { McpConnectorsPage } from "@/pages/McpConnectorsPage";
 import { TenantAdminPage } from "@/pages/TenantAdminPage";
@@ -25,12 +27,14 @@ export default function App() {
       </Route>
 
       <Route element={<RequireAuth />}>
+        <Route path="/oauth/google/callback" element={<GoogleOAuthCallbackPage />} />
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/workspace" replace />} />
           <Route path="/workspace" element={<WorkspacePage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/documents" element={<DocumentsPage />} />
+          <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/forbidden" element={<ForbiddenPage />} />
 
           <Route element={<RequireAdmin />}>

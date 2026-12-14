@@ -36,6 +36,11 @@ from app.core.context import TenantContext
 from app.core.version import APP_VERSION
 from app.core.http_client import acquire_http_client
 from app.mcp.server import MCPServer
+from app.services.google_workspace_service import (
+    GOOGLE_READ_ONLY_TOOLS,
+    GOOGLE_WRITE_TOOLS,
+    GoogleWorkspaceService,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -252,9 +257,14 @@ def parse_github_repo_url(url: str) -> Optional[str]:
         ) from exc
 
 
-def _hash_arguments(arguments: Dict[str, Any]) -> str:
+def hash_arguments(arguments: Dict[str, Any]) -> str:
+    """Tính SHA-256 chuẩn hóa tham số tool call phục vụ ràng buộc write_approval_token."""
     canonical = json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _hash_arguments(arguments: Dict[str, Any]) -> str:
+    return hash_arguments(arguments)
 
 
 def wrap_untrusted_observation(source: str, raw_text: str) -> str:
@@ -270,8 +280,10 @@ def wrap_untrusted_observation(source: str, raw_text: str) -> str:
 
 def is_read_only_tool(tool_name: str, tool_meta: Optional[Dict[str, Any]] = None) -> bool:
     """Xác định tool có phải Read-Only hay không (Fail-Closed: không rõ thì coi là non-read-only)."""
-    if tool_name in _READ_ONLY_DB_TOOLS:
+    if tool_name in _READ_ONLY_DB_TOOLS or tool_name in GOOGLE_READ_ONLY_TOOLS:
         return True
+    if tool_name in GOOGLE_WRITE_TOOLS:
+        return False
     if any(tool_name == t["name"] for t in _GITHUB_BUILTIN_TOOLS):
         return True
     if tool_meta and tool_meta.get("read_only") is True:
@@ -486,6 +498,7 @@ class MCPClient:
         attached_servers: Optional[Sequence[Dict[str, Any]]] = None,
         github_pat: Optional[str] = None,
         github_repo: Optional[str] = None,
+        google_runtime: Optional[Dict[str, Any]] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> List[Dict[str, Any]]:
         """Khám phá danh sách tools từ Database MCP nội bộ + tất cả link MCP Server ngoài user gắn vào."""
@@ -561,6 +574,15 @@ class MCPClient:
             for item in _GITHUB_BUILTIN_TOOLS:
                 tools.append(dict(item))
 
+        # 4. Built-in Google Workspace MCP Adapter (chỉ nạp khi user đã OAuth & kích hoạt cho lượt này)
+        if google_runtime and google_runtime.get("access_token"):
+            tools.extend(
+                GoogleWorkspaceService.list_tools(
+                    allow_write_tools=bool(google_runtime.get("allow_write_tools", True)),
+                    categories=google_runtime.get("categories"),
+                )
+            )
+
         return tools
 
     @classmethod
@@ -628,6 +650,7 @@ class MCPClient:
         db_connector_id: Optional[str] = None,
         db_jwt: Optional[str] = None,
         tenant_secret: Optional[str] = None,
+        google_runtime: Optional[Dict[str, Any]] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
     ) -> Dict[str, Any]:
         """Thực thi một MCP tool có kiểm soát SSRF, Approval Token (Single-use), Timeout và Observation Wrapping."""
@@ -635,6 +658,26 @@ class MCPClient:
             (t for t in (tool_list or []) if t.get("name") == tool_name and t.get("server") == server),
             None,
         ) or next((t for t in (tool_list or []) if t.get("name") == tool_name), None)
+
+        if server == "google_mcp":
+            if not google_runtime or not google_runtime.get("access_token"):
+                msg = "Tài khoản chưa kết nối Google Workspace hoặc cấu hình Tenant không cho phép."
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "pending_approval": False,
+                    "raw_text": msg,
+                    "observation": wrap_untrusted_observation(f"{server}:{tool_name}", msg),
+                }
+            if not is_read_only_tool(tool_name, tool_meta) and not google_runtime.get("allow_write_tools", True):
+                msg = "DENY (Policy): Quản trị viên doanh nghiệp đã khóa chế độ Chỉ đọc (Read-Only) cho Google Workspace."
+                return {
+                    "ok": False,
+                    "blocked": True,
+                    "pending_approval": False,
+                    "raw_text": msg,
+                    "observation": wrap_untrusted_observation(f"{server}:{tool_name}", msg),
+                }
 
         if not is_read_only_tool(tool_name, tool_meta):
             approved = cls.verify_and_consume_write_approval_token(
@@ -727,6 +770,14 @@ class MCPClient:
                     arguments,
                     github_pat=github_pat,
                     default_repo=github_repo,
+                    transport=transport,
+                )
+
+            if server == "google_mcp":
+                return await GoogleWorkspaceService.execute_tool(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    access_token=str((google_runtime or {}).get("access_token") or ""),
                     transport=transport,
                 )
 

@@ -5,6 +5,27 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.1.0 — 2026-12-14
+
+**Trạng thái:** đã code + Frontend build + pytest verification (nâng từ `3.0.3` lên `3.1.0`).
+
+### Bổ sung Google Workspace OAuth2 & Built-in MCP Adapter (Drive, Docs, Sheets, Calendar, Gmail) + HITL & Privacy Shield
+
+- **Kiến trúc Google Workspace MCP tinh gọn (`e2-micro` 1.0 GB RAM):**
+  - `backend/app/services/google_workspace_service.py`: Cài đặt Built-in Adapter (`google_mcp`) thuần `asyncio + httpx` (~0 MB RAM tăng thêm) gồm 13 MCP tools phủ 5 dịch vụ: `google_drive_search` (metadata Read-Only), Google Docs (`get`, `create`, `append`), Google Sheets (`read`, `append_rows`, `create`), Google Calendar (`list_events`, `create_event`, `update_event`), và Gmail (`search`, `get_message`, `create_draft`). Kèm `GoogleIntentRouter` thuần Python phân loại ý định để chế độ `auto` giữ nguyên RAG 1 bước (`1 RPM`) cho câu hỏi nội bộ và chỉ nạp đúng nhóm Google tools liên quan.
+  - `backend/app/agent/mcp_client.py`: Tích hợp `google_mcp` vào `list_all_tools()` / `call_tool()`, khóa cứng danh sách `GOOGLE_READ_ONLY_TOOLS` vs `GOOGLE_WRITE_TOOLS`, áp policy Read-Only của Tenant và bọc mọi output bằng `wrap_untrusted_observation(..., untrusted="true")` chống Indirect Prompt Injection.
+- **Bảo mật OAuth2 PKCE + Multi-Tenant + Privacy Shield:**
+  - `backend/app/models/google_integration.py` & `backend/alembic/versions/0014_add_google_workspace_oauth.py`: Thêm bảng `tenant_google_oauth_configs` và `user_google_connections` kèm `FORCE ROW LEVEL SECURITY` hai khóa `(tenant_id AND user_id)`; thêm cột `chat_turns.is_private_context`.
+  - `backend/app/services/google_oauth_service.py` & `backend/app/api/v1/endpoints/integrations.py`: Luồng Authorization Code + **PKCE `S256`** + Signed State JWT khớp `EKP Bearer JWT` (`jti` single-use, Redirect URI whitelist), mã hóa token `AES-256-GCM + PBKDF2`, tự động refresh `access_token` ngoài DB lock dài, hỗ trợ Platform OAuth `.env` lẫn Tenant Custom OAuth App (`allowed_domain`).
+  - **Privacy Shield cho tài khoản `@gmail.com` cá nhân (`chat.py`, `chat_history_service.py`):** Admin KHÔNG xem được kết nối/email/token của nhân viên; mọi lượt dùng `google_mcp` tự gắn `is_private_context=True` & `llm_context=None` để loại 100% khỏi `/api/v1/chat/export`; bổ sung chế độ `ephemeral_privacy` không lưu `chat_turns` và Zero-PII `TelemetryLog`.
+- **Human-in-the-Loop (HITL) Tương tác cho Nhân viên:**
+  - `backend/app/agent/orchestrator.py` & `backend/app/api/v1/endpoints/agent.py`: Khi Agent chọn tool ghi, vòng lặp tạm dừng phát SSE `approval_required` (`status="blocked"`); cho phép thành viên thường tự ký single-use `write_approval_token` riêng cho `google_mcp` (khi Tenant cho phép ghi), và bổ sung `POST /api/v1/agent/execute-approved-tool` thực thi tất định khớp `args_sha256` với `0` LLM calls phát sinh.
+- **Giao diện React SPA (`frontend/`):**
+  - Thêm `GoogleOAuthCallbackPage.tsx` (`/oauth/google/callback`), `IntegrationsPage.tsx` (`/integrations` cho mọi nhân viên), tab `Google Workspace (Admin)` trên `McpConnectorsPage.tsx`, nút **Kết nối Google / Auto-Bật-Tắt / Riêng tư** và **Thẻ Xác Nhận HITL** trên `ChatPage.tsx`.
+- **Cấu hình & Version:** Cập nhật `APP_VERSION = "3.1.0"` trong `backend/app/core/version.py`, `config.py`, `.env.example`, `docker-compose.yml` và `docker-compose.registry.yml`.
+
+---
+
 ## 3.0.3 — 2026-12-09
 
 **Trạng thái:** đã code + pytest verification (nâng từ `3.0.2` lên `3.0.3`).

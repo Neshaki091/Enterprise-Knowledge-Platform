@@ -434,28 +434,29 @@ class StreamingChatService:
                     },
                     persist=True,
                 )
-                await ChatHistoryService.record_turn(
-                    telemetry_db,
-                    tenant_id=context.tenant_id,
-                    user_id=context.user_id,
-                    session_id=session_id,
-                    query=request.query,
-                    answer="".join(answer_parts).strip(),
-                    contexts=chunks_payload,
-                    citations=citations_data,
-                    chunk_ids=[str(r.child_chunk_id) for r in search_res.results[:request.top_k]],
-                    llm_context=filtered_context,
-                    model_name=settings.LLM_MODEL if request.mode in ("real", "hybrid") else request.mode,
-                    mode=request.mode,
-                    latency_ms=(time.perf_counter() - started) * 1000.0,
-                    ttfb_ms=(first_token_at - started) * 1000.0 if first_token_at else None,
-                    input_tokens=stats.get("original_tokens", 0),
-                    compressed_tokens=stats.get("compressed_tokens", 0),
-                    output_tokens=output_tokens,
-                    compression_savings_percent=float(stats.get("savings_percent", 0.0)),
-                    session_memory=new_memory,
-                    has_attachment=bool(attachment_context),
-                )
+                if not request.ephemeral_privacy:
+                    await ChatHistoryService.record_turn(
+                        telemetry_db,
+                        tenant_id=context.tenant_id,
+                        user_id=context.user_id,
+                        session_id=session_id,
+                        query=request.query,
+                        answer="".join(answer_parts).strip(),
+                        contexts=chunks_payload,
+                        citations=citations_data,
+                        chunk_ids=[str(r.child_chunk_id) for r in search_res.results[:request.top_k]],
+                        llm_context=filtered_context,
+                        model_name=settings.LLM_MODEL if request.mode in ("real", "hybrid") else request.mode,
+                        mode=request.mode,
+                        latency_ms=(time.perf_counter() - started) * 1000.0,
+                        ttfb_ms=(first_token_at - started) * 1000.0 if first_token_at else None,
+                        input_tokens=stats.get("original_tokens", 0),
+                        compressed_tokens=stats.get("compressed_tokens", 0),
+                        output_tokens=output_tokens,
+                        compression_savings_percent=float(stats.get("savings_percent", 0.0)),
+                        session_memory=new_memory,
+                        has_attachment=bool(attachment_context),
+                    )
                 await telemetry_db.commit()
         finally:
             rls.rls_bypass.reset(bypass_token)

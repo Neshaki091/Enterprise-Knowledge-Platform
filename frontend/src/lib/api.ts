@@ -3,6 +3,10 @@
 import { downloadFile, request } from "./api-client";
 import type {
   AdHocMCPServerLink,
+  AgentExecuteApprovedToolRequest,
+  AgentExecuteApprovedToolResponse,
+  AgentWriteApprovalRequest,
+  AgentWriteApprovalResponse,
   ApiVersionResponse,
   BusinessAdminDashboard,
   ChatAttachment,
@@ -24,6 +28,9 @@ import type {
   ExternalMCPProbeResponse,
   ExternalMCPServerCreate,
   ExternalMCPServerResponse,
+  GoogleConnectionStatusResponse,
+  GoogleDisconnectResponse,
+  GoogleOAuthStartResponse,
   HealthResponse,
   McpJsonRpcResponse,
   MemberResponse,
@@ -34,6 +41,8 @@ import type {
   TelemetryLogsResponse,
   TenantAnalytics,
   TenantContextResponse,
+  TenantGoogleOAuthConfigResponse,
+  TenantGoogleOAuthConfigUpdate,
   TenantResponse,
   TokenResponse,
   UserResponse,
@@ -277,6 +286,44 @@ export const agentApi = {
     request<ExternalMCPProbeResponse>("/api/v1/agent/probe-url", {
       method: "POST",
       body: { server_url: serverUrl, auth_token: authToken || null },
+    }),
+  approveWrite: (payload: AgentWriteApprovalRequest): Promise<AgentWriteApprovalResponse> =>
+    request<AgentWriteApprovalResponse>("/api/v1/agent/approve-write", {
+      method: "POST",
+      body: payload,
+    }),
+  executeApprovedTool: (payload: AgentExecuteApprovedToolRequest): Promise<AgentExecuteApprovedToolResponse> =>
+    request<AgentExecuteApprovedToolResponse>("/api/v1/agent/execute-approved-tool", {
+      method: "POST",
+      body: payload,
+    }),
+};
+
+export const integrationsApi = {
+  googleStatus: (): Promise<GoogleConnectionStatusResponse> =>
+    request<GoogleConnectionStatusResponse>("/api/v1/integrations/google/status"),
+  startGoogleOAuth: (redirectUri?: string): Promise<GoogleOAuthStartResponse> =>
+    request<GoogleOAuthStartResponse>("/api/v1/integrations/google/oauth/start", {
+      method: "POST",
+      body: { redirect_uri: redirectUri ?? null },
+    }),
+  completeGoogleOAuth: (code: string, state: string): Promise<GoogleConnectionStatusResponse> =>
+    request<GoogleConnectionStatusResponse>("/api/v1/integrations/google/oauth/callback", {
+      method: "POST",
+      body: { code, state },
+    }),
+  disconnectGoogle: (): Promise<GoogleDisconnectResponse> =>
+    request<GoogleDisconnectResponse>("/api/v1/integrations/google/connection", {
+      method: "DELETE",
+    }),
+  getTenantGoogleConfig: (): Promise<TenantGoogleOAuthConfigResponse> =>
+    request<TenantGoogleOAuthConfigResponse>("/api/v1/integrations/google/tenant-config"),
+  updateTenantGoogleConfig: (
+    payload: TenantGoogleOAuthConfigUpdate,
+  ): Promise<TenantGoogleOAuthConfigResponse> =>
+    request<TenantGoogleOAuthConfigResponse>("/api/v1/integrations/google/tenant-config", {
+      method: "PUT",
+      body: payload,
     }),
 };
 

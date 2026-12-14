@@ -19,10 +19,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.mcp_client import MCPClient
+from app.agent.mcp_client import MCPClient, wrap_untrusted_observation
 from app.agent.orchestrator import AgentOrchestrator
+from app.core import rls
+from app.core.config import settings
 from app.core.context import TenantContext, get_current_tenant_context
-from app.core.database import get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.schemas.agent import (
     AgentQueryRequest,
     AgentQueryResponse,
@@ -33,7 +35,14 @@ from app.schemas.agent import (
     ExternalMCPServerCreate,
     ExternalMCPServerResponse,
 )
+from app.schemas.google_integration import (
+    AgentExecuteApprovedToolRequest,
+    AgentExecuteApprovedToolResponse,
+)
+from app.services.chat_history_service import ChatHistoryService
 from app.services.external_mcp_service import ExternalMCPService
+from app.services.google_oauth_service import GoogleOAuthService
+from app.services.telemetry_service import TelemetryService
 
 router = APIRouter()
 
@@ -161,9 +170,23 @@ async def probe_external_mcp_url(
 async def approve_write_tool(
     request: AgentWriteApprovalRequest,
     context: TenantContext = Depends(get_current_tenant_context),
+    db: AsyncSession = Depends(get_db),
 ) -> AgentWriteApprovalResponse:
-    """Cấp JWT ngắn hạn dùng một lần xác nhận người dùng đồng ý cho Agent gọi tool ghi cụ thể."""
-    _require_tenant_admin(context)
+    """
+    Cấp JWT ngắn hạn dùng một lần xác nhận người dùng đồng ý cho Agent gọi tool ghi cụ thể:
+    - Với `google_mcp`: Mọi nhân viên hợp lệ đều được tự duyệt ghi lên tài khoản Google cá nhân
+      của chính họ (nếu Tenant không bật chế độ Read-Only).
+    - Với mọi server khác (`database_mcp`, `github_mcp`, external MCP): bắt buộc Tenant Admin.
+    """
+    if request.server == "google_mcp":
+        allowed, reason = await GoogleOAuthService.can_user_self_approve_google_write(db, context)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=reason,
+            )
+    else:
+        _require_tenant_admin(context)
     token = MCPClient.create_write_approval_token(
         tenant_id=str(context.tenant_id),
         user_id=str(context.user_id),
@@ -177,6 +200,169 @@ async def approve_write_tool(
         server=request.server,
         tool_name=request.tool_name,
         expires_minutes=request.expires_minutes,
+    )
+
+
+@router.post(
+    "/execute-approved-tool",
+    response_model=AgentExecuteApprovedToolResponse,
+    summary="Thực thi tất định 1 tool ghi đã được duyệt HITL (0 LLM call)",
+)
+async def execute_approved_tool(
+    request: AgentExecuteApprovedToolRequest,
+    context: TenantContext = Depends(get_current_tenant_context),
+    db: AsyncSession = Depends(get_db),
+) -> AgentExecuteApprovedToolResponse:
+    """
+    Thực thi trực tiếp tool ghi bằng `write_approval_token` dùng một lần (khớp `args_sha256`).
+    Không gọi lại Cloud LLM nên tiết kiệm 100% RPM/TPM và ngăn model tự ý đổi tham số sau khi duyệt.
+    """
+    from app.agent.mcp_client import is_read_only_tool
+
+    if is_read_only_tool(request.tool_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Endpoint execute-approved-tool chỉ áp dụng cho thao tác ghi cần xác nhận HITL.",
+        )
+
+    google_runtime = None
+    attached_servers = []
+    if request.server == "google_mcp":
+        allowed, reason = await GoogleOAuthService.can_user_self_approve_google_write(db, context)
+        if not allowed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+        google_runtime = await GoogleOAuthService.prepare_agent_runtime(
+            db,
+            context,
+            query="",
+            google_workspace_mode="on",
+            require_active=True,
+        )
+        if not google_runtime:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Không thể xác thực phiên Google OAuth cá nhân; vui lòng kết nối lại.",
+            )
+    else:
+        _require_tenant_admin(context)
+        attached_servers = await AgentOrchestrator._resolve_attached_servers(
+            db=db,
+            context=context,
+            request=AgentQueryRequest(
+                query="execute-approved-tool",
+                mcp_servers=request.mcp_servers,
+                mcp_server_ids=request.mcp_server_ids,
+                github_pat=request.github_pat,
+                github_repo=request.github_repo,
+                db_connector_id=request.db_connector_id,
+                db_jwt=request.db_jwt,
+                tenant_secret=request.tenant_secret,
+            ),
+        )
+
+    is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
+    if is_postgres and request.server != "database_mcp":
+        await db.close()
+
+    res = await MCPClient.call_tool(
+        server=request.server,
+        tool_name=request.tool_name,
+        arguments=request.arguments,
+        db=db,
+        context=context,
+        attached_servers=attached_servers,
+        write_approval_token=request.write_approval_token,
+        github_pat=request.github_pat,
+        github_repo=request.github_repo,
+        db_connector_id=str(request.db_connector_id) if request.db_connector_id else None,
+        db_jwt=request.db_jwt,
+        tenant_secret=request.tenant_secret,
+        google_runtime=google_runtime,
+    )
+    if res.get("blocked"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=res.get("raw_text") or "Token duyệt HITL không hợp lệ, hết hạn hoặc sai tham số.",
+        )
+
+    raw_text = str(res.get("raw_text") or "")
+    ok_flag = bool(res.get("ok"))
+    obs = str(res.get("observation") or wrap_untrusted_observation(f"{request.server}:{request.tool_name}", raw_text))
+
+    # Zero-PII Telemetry: tuyệt đối không ghi google_email, tiêu đề file/mail hay arguments vào telemetry_logs.
+    if is_postgres:
+        tenant_tok = rls.current_tenant_id.set(str(context.tenant_id))
+        user_tok = rls.current_user_id.set(str(context.user_id))
+        bypass_tok = rls.rls_bypass.set(False)
+        try:
+            async with AsyncSessionLocal() as log_db:
+                await TelemetryService.record_event(
+                    log_db,
+                    event_type="mcp_write_executed",
+                    tenant_id=context.tenant_id,
+                    user_id=context.user_id,
+                    status_code=200 if ok_flag else 400,
+                    details={"server": request.server, "tool_name": request.tool_name, "ok": ok_flag},
+                    persist=True,
+                )
+                if (
+                    settings.CHAT_HISTORY_ENABLED
+                    and request.session_id
+                    and not request.ephemeral_privacy
+                    and raw_text.strip()
+                ):
+                    await ChatHistoryService.record_turn(
+                        log_db,
+                        tenant_id=context.tenant_id,
+                        user_id=context.user_id,
+                        session_id=request.session_id,
+                        query=f"[Xác nhận HITL] {request.tool_name}",
+                        answer=raw_text,
+                        llm_context=None,
+                        mode="agent_hitl",
+                        is_private_context=(request.server == "google_mcp"),
+                    )
+                await log_db.commit()
+        finally:
+            rls.rls_bypass.reset(bypass_tok)
+            rls.current_user_id.reset(user_tok)
+            rls.current_tenant_id.reset(tenant_tok)
+    else:
+        await TelemetryService.record_event(
+            db,
+            event_type="mcp_write_executed",
+            tenant_id=context.tenant_id,
+            user_id=context.user_id,
+            status_code=200 if ok_flag else 400,
+            details={"server": request.server, "tool_name": request.tool_name, "ok": ok_flag},
+            persist=True,
+        )
+        if (
+            settings.CHAT_HISTORY_ENABLED
+            and request.session_id
+            and not request.ephemeral_privacy
+            and raw_text.strip()
+        ):
+            await ChatHistoryService.record_turn(
+                db,
+                tenant_id=context.tenant_id,
+                user_id=context.user_id,
+                session_id=request.session_id,
+                query=f"[Xác nhận HITL] {request.tool_name}",
+                answer=raw_text,
+                llm_context=None,
+                mode="agent_hitl",
+                is_private_context=(request.server == "google_mcp"),
+            )
+        await db.commit()
+
+    return AgentExecuteApprovedToolResponse(
+        ok=ok_flag,
+        server=request.server,
+        tool_name=request.tool_name,
+        raw_text=raw_text,
+        observation=obs,
+        result_data=dict(res.get("data") or {}),
     )
 
 

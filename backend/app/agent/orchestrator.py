@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.mcp_client import MCPClient, wrap_untrusted_observation
+from app.agent.mcp_client import MCPClient, hash_arguments, wrap_untrusted_observation
 from app.core.access import allowed_department_ids
 from app.core.config import settings
 from app.core.context import TenantContext
@@ -37,6 +37,8 @@ from app.schemas.agent import (
 )
 from app.services.context_filter import ContextFilterPipeline
 from app.services.external_mcp_service import ExternalMCPService
+from app.services.google_oauth_service import GoogleOAuthService
+from app.services.google_workspace_service import format_write_approval_summary
 from app.services.llm_service import LLMService
 from app.services.prompt_service import PromptService
 from app.services.quota_service import quota_manager, resolve_tenant_limits
@@ -185,6 +187,12 @@ class AgentOrchestrator:
             if srv != "database_mcp" and srv not in seen_external_servers:
                 name = str(t.get("name") or "")
                 if name and name != "mcp_server_unavailable" and t.get("read_only", True):
+                    if srv == "google_mcp" and name not in (
+                        "google_drive_search",
+                        "google_calendar_list_events",
+                        "google_gmail_search",
+                    ):
+                        continue
                     seen_external_servers.add(srv)
                     args: Dict[str, Any] = {"query": request.query}
                     if t.get("default_repo"):
@@ -479,12 +487,20 @@ class AgentOrchestrator:
         tpm_limit = limits["tpm_limit"]
 
         attached_servers = await cls._resolve_attached_servers(db=db, context=context, request=request)
+        google_runtime = await GoogleOAuthService.prepare_agent_runtime(
+            db,
+            context,
+            query=request.query,
+            google_workspace_mode=request.google_workspace_mode,
+            transport=mcp_transport,
+        )
         tool_list = await MCPClient.list_all_tools(
             db=db,
             context=context,
             attached_servers=attached_servers,
             github_pat=request.github_pat,
             github_repo=request.github_repo,
+            google_runtime=google_runtime,
             transport=mcp_transport,
         )
 
@@ -500,6 +516,7 @@ class AgentOrchestrator:
             "max_steps": max_steps,
             "query": request.query,
             "attached_mcp_servers": [{"name": s["name"], "url": s["url"]} for s in attached_servers],
+            "google_workspace_enabled": bool(google_runtime and google_runtime.get("access_token")),
             "github_repo": request.github_repo,
             "db_connector_id": str(request.db_connector_id) if request.db_connector_id else None,
             "allowed_departments": [str(d) for d in dept_scope] if dept_scope is not None else [],
@@ -509,6 +526,7 @@ class AgentOrchestrator:
         pretask_result: Optional[str] = None
         total_tokens = 0
         observations_history: List[str] = []
+        used_google_mcp = False
 
         for step in range(1, max_steps + 1):
             if is_disconnected is not None and await is_disconnected():
@@ -585,6 +603,7 @@ class AgentOrchestrator:
                         "steps_executed": step,
                         "tokens_used": total_tokens,
                         "answer": final_answer,
+                        "used_google_mcp": used_google_mcp,
                     },
                 }
                 return
@@ -621,6 +640,8 @@ class AgentOrchestrator:
             step_observations: List[str] = list(validation_errors)
             for call in capped_calls:
                 yield {"event": "tool_call", "data": call.model_dump(mode="json")}
+                if call.server == "google_mcp":
+                    used_google_mcp = True
                 if is_postgres and call.server == "database_mcp":
                     async with AsyncSessionLocal() as tool_db:
                         res = await MCPClient.call_tool(
@@ -637,6 +658,7 @@ class AgentOrchestrator:
                             db_connector_id=str(request.db_connector_id) if request.db_connector_id else None,
                             db_jwt=request.db_jwt,
                             tenant_secret=request.tenant_secret,
+                            google_runtime=google_runtime,
                             transport=mcp_transport,
                         )
                 else:
@@ -654,6 +676,7 @@ class AgentOrchestrator:
                         db_connector_id=str(request.db_connector_id) if request.db_connector_id else None,
                         db_jwt=request.db_jwt,
                         tenant_secret=request.tenant_secret,
+                        google_runtime=google_runtime,
                         transport=mcp_transport,
                     )
 
@@ -682,6 +705,54 @@ class AgentOrchestrator:
                         "observation": obs,
                     },
                 }
+
+                if res.get("pending_approval"):
+                    pending_payload = {
+                        "server": call.server,
+                        "tool_name": call.name,
+                        "arguments": call.arguments,
+                        "args_sha256": hash_arguments(call.arguments),
+                        "summary": (
+                            format_write_approval_summary(call.name, call.arguments)
+                            if call.server == "google_mcp"
+                            else f"Xác nhận thực thi tool ghi '{call.name}' trên '{call.server}'"
+                        ),
+                        "account_hint": (
+                            google_runtime.get("account_hint")
+                            if call.server == "google_mcp" and google_runtime
+                            else None
+                        ),
+                    }
+                    pause_answer = (
+                        "Cần bạn xác nhận trước khi thực thi thao tác ghi (Human-in-the-Loop):\n"
+                        f"- {pending_payload['summary']}"
+                    )
+                    blocked_state = AgentLoopState(
+                        step=step,
+                        context=agent_context,
+                        plan=plan,
+                        task=f"Tạm dừng chờ người dùng xác nhận HITL: {call.name}",
+                        pretask_result="\n".join(step_observations),
+                        tool_list=tool_list,
+                        status="blocked",
+                        tool_calls=[call],
+                    )
+                    yield {"event": "approval_required", "data": pending_payload}
+                    yield {"event": "agent_step", "data": blocked_state.model_dump(mode="json")}
+                    yield {"event": "token", "data": {"text": pause_answer}}
+                    yield {
+                        "event": "done",
+                        "data": {
+                            "status": "blocked",
+                            "effort": request.effort,
+                            "steps_executed": step,
+                            "tokens_used": total_tokens,
+                            "answer": pause_answer,
+                            "pending_approval": pending_payload,
+                            "used_google_mcp": used_google_mcp,
+                        },
+                    }
+                    return
 
             pretask_result = "\n".join(step_observations)
             obs_state = AgentLoopState(
@@ -729,6 +800,7 @@ class AgentOrchestrator:
                 "steps_executed": max_steps,
                 "tokens_used": total_tokens,
                 "answer": bounded_answer,
+                "used_google_mcp": used_google_mcp,
             },
         }
 
@@ -747,6 +819,8 @@ class AgentOrchestrator:
         final_answer = ""
         steps_executed = 0
         tokens_used = 0
+        pending_approval: Optional[Dict[str, Any]] = None
+        used_google_mcp = False
 
         async for evt in cls.run_stream(
             request=request,
@@ -763,6 +837,8 @@ class AgentOrchestrator:
                 final_answer = done["answer"]
                 steps_executed = done["steps_executed"]
                 tokens_used = done["tokens_used"]
+                pending_approval = done.get("pending_approval")
+                used_google_mcp = bool(done.get("used_google_mcp", False))
 
         return AgentQueryResponse(
             answer=final_answer,
@@ -770,4 +846,6 @@ class AgentOrchestrator:
             steps_executed=steps_executed,
             tokens_used=tokens_used,
             trace=trace,
+            pending_approval=pending_approval,
+            used_google_mcp=used_google_mcp,
         )
