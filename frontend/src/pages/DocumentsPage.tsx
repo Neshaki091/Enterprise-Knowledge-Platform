@@ -8,14 +8,16 @@ import {
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Eye,
   FileStack,
   FileText,
   FolderTree,
   HardDrive,
   Layers,
+  LayoutGrid,
   RefreshCw,
+  Rows3,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   UploadCloud,
@@ -25,8 +27,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/features/auth/auth-context";
 import { departmentApi, documentApi } from "@/lib/api";
 import { ApiError, describeApiError } from "@/lib/api-client";
-import { documentStatusLabel } from "@/lib/labels";
-import { cn, formatBytes, formatDateTime, formatNumber, shortId } from "@/lib/utils";
+import { cn, formatBytes, formatNumber, shortId } from "@/lib/utils";
 import type { DocumentDetailResponse, DocumentResponse } from "@/lib/types";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/layout/stat-card";
@@ -34,25 +35,25 @@ import { Alert } from "@/components/feedback/alert";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Spinner } from "@/components/feedback/spinner";
 import { DocumentDetailDialog } from "@/components/knowledge/document-detail-dialog";
+import { DocumentList, type DocumentViewMode } from "@/components/knowledge/document-list";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardEyebrow, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 /** Giới hạn mặc định phía server (MAX_UPLOAD_SIZE_BYTES); chặn sớm để tiết kiệm băng thông. */
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".xlsx", ".txt", ".md", ".csv", ".json", ".log", ".rst"];
 
-const STATUS_VARIANTS: Record<string, "success" | "warning" | "destructive"> = {
-  PROCESSED: "success",
-  PROCESSING: "warning",
-  FAILED: "destructive",
-};
+const VIEW_OPTIONS = [
+  { value: "table" as const, label: "Bảng", icon: Rows3 },
+  { value: "cards" as const, label: "Thẻ", icon: LayoutGrid },
+];
 
 interface UploadForm {
   file: File | null;
@@ -99,9 +100,12 @@ export function DocumentsPage() {
   const { me, isAdmin } = useAuth();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pageDragDepth = useRef(0);
 
   const [keyword, setKeyword] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("");
+  const [view, setView] = useState<DocumentViewMode>("table");
+  const [pageDragActive, setPageDragActive] = useState(false);
 
   const [detailDoc, setDetailDoc] = useState<DocumentResponse | null>(null);
   const [pendingDelete, setPendingDelete] = useState<DocumentResponse | null>(null);
@@ -244,6 +248,34 @@ export function DocumentsPage() {
     acceptFile(event.dataTransfer.files?.[0] ?? null);
   };
 
+  /** Kéo tệp từ hệ điều hành vào bất kỳ đâu trên trang: mở sẵn hộp thoại kèm tệp đã chọn. */
+  const handlePageDragEnter = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    pageDragDepth.current += 1;
+    setPageDragActive(true);
+  };
+
+  const handlePageDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  };
+
+  const handlePageDragLeave = (): void => {
+    pageDragDepth.current = Math.max(0, pageDragDepth.current - 1);
+    if (pageDragDepth.current === 0) setPageDragActive(false);
+  };
+
+  const handlePageDrop = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    pageDragDepth.current = 0;
+    setPageDragActive(false);
+    const incoming = event.dataTransfer.files?.[0] ?? null;
+    if (!incoming) return;
+    openUploadDialog();
+    acceptFile(incoming);
+  };
+
   const handleUpload = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     if (!uploadForm.file || uploadMutation.isPending) return;
@@ -258,9 +290,35 @@ export function DocumentsPage() {
   const uploadError = uploadMutation.isError ? uploadErrorHint(uploadMutation.error) : null;
 
   return (
-    <div className="space-y-6">
+    <div
+      className="relative space-y-6"
+      onDragEnter={handlePageDragEnter}
+      onDragOver={handlePageDragOver}
+      onDragLeave={handlePageDragLeave}
+      onDrop={handlePageDrop}
+    >
+      {pageDragActive ? (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-background/70 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-primary/50 bg-card/95 px-10 py-8 text-center shadow-pop">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <UploadCloud className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Thả tệp để nạp vào kho tri thức</p>
+              <p className="text-xs text-muted-foreground">
+                Hỗ trợ PDF, DOCX, XLSX, TXT, MD, CSV, JSON, LOG, RST · Tối đa 25 MB
+              </p>
+            </div>
+            <Badge variant="info" dot>
+              Zero Raw Storage · file gốc bị hủy sau khi bóc tách
+            </Badge>
+          </div>
+        </div>
+      ) : null}
+
       <PageHeader
         title="Kho tài liệu"
+        eyebrow="Knowledge Hub"
         description="Tải lên PDF, DOCX, XLSX, TXT, MD… Hệ thống băm SHA-256, bóc tách văn bản rồi hủy file gốc (Zero Raw Storage), sau đó phân đoạn Parent-Child và gắn vector FAISS theo Tenant."
         actions={
           <>
@@ -278,7 +336,7 @@ export function DocumentsPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Tài liệu trong phạm vi"
           value={formatNumber(stats.documents)}
@@ -309,21 +367,33 @@ export function DocumentsPage() {
         />
       </div>
 
-      <Card>
-        <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <CardTitle>Nguồn tri thức của doanh nghiệp</CardTitle>
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+      <Card className="overflow-hidden">
+        <CardHeader className="gap-3 border-b border-hairline pb-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 space-y-1">
+            <CardEyebrow>Nguồn tri thức</CardEyebrow>
+            <CardTitle className="text-base">Nguồn tri thức của doanh nghiệp</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {formatNumber(filteredDocuments.length)}
+              {filteredDocuments.length !== documents.length ? ` / ${formatNumber(documents.length)}` : ""} tài
+              liệu · nhấn vào một dòng để xem Parent-Child chunks
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
               <Input
-                className="h-8 pl-8 text-xs"
+                className="h-9 pl-8 text-xs"
                 placeholder="Tìm theo tiêu đề hoặc tên tệp…"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
+                aria-label="Lọc tài liệu theo từ khóa"
               />
             </div>
             <Select
-              className="h-8 w-full text-xs sm:w-52"
+              className="h-9 w-full text-xs sm:w-52"
               value={departmentFilter}
               onChange={(event) => setDepartmentFilter(event.target.value)}
               aria-label="Lọc theo phòng ban"
@@ -335,17 +405,23 @@ export function DocumentsPage() {
                 </option>
               ))}
             </Select>
+            <Segmented
+              value={view}
+              onChange={setView}
+              options={VIEW_OPTIONS}
+              ariaLabel="Chế độ xem danh sách tài liệu"
+            />
           </div>
         </CardHeader>
-        <CardContent className="px-0 pb-0">
+        <CardContent className="p-0">
           {documentsQuery.isLoading ? (
-            <div className="space-y-2 px-5 pb-5">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <Skeleton key={index} className="h-12 rounded-lg" />
+            <div className="space-y-2 px-4 py-4">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <Skeleton key={index} className="h-14 rounded-lg" />
               ))}
             </div>
           ) : documentsQuery.isError ? (
-            <div className="px-5 pb-5">
+            <div className="p-4">
               <Alert variant="destructive" title="Không tải được danh sách tài liệu">
                 {describeApiError(documentsQuery.error, "Vui lòng thử lại sau.")}
               </Alert>
@@ -368,95 +444,14 @@ export function DocumentsPage() {
               }
             />
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-5">Tài liệu</TableHead>
-                  <TableHead>Trạng thái</TableHead>
-                  <TableHead>Phòng ban</TableHead>
-                  <TableHead>Phân đoạn</TableHead>
-                  <TableHead>Dung lượng</TableHead>
-                  <TableHead>Ngày tải</TableHead>
-                  <TableHead className="pr-5 text-right">Thao tác</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredDocuments.map((document) => (
-                  <TableRow
-                    key={document.id}
-                    className="cursor-pointer"
-                    onClick={() => setDetailDoc(document)}
-                  >
-                    <TableCell className="pl-5">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-indigo-50 text-indigo-600">
-                          <FileText className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="max-w-[280px] truncate text-xs font-medium">{document.title}</p>
-                          <p className="max-w-[280px] truncate text-[10px] text-muted-foreground">
-                            {document.file_name} · {document.file_type.toUpperCase()} ·{" "}
-                            <span className="font-mono">{shortId(document.id)}</span>
-                          </p>
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={STATUS_VARIANTS[document.status.toUpperCase()] ?? "secondary"}>
-                        {documentStatusLabel(document.status)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {document.department_id
-                        ? departmentNames.get(document.department_id) ?? shortId(document.department_id)
-                        : "Dùng chung"}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1.5">
-                        <Badge variant="outline">{formatNumber(document.parent_chunk_count)} P</Badge>
-                        <Badge variant="secondary">{formatNumber(document.child_chunk_count)} C</Badge>
-                      </div>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                      {formatBytes(document.file_size_bytes)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                      {formatDateTime(document.created_at)}
-                    </TableCell>
-                    <TableCell className="pr-5">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          aria-label={`Xem chi tiết ${document.title}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDetailDoc(document);
-                          }}
-                        >
-                          <Eye />
-                        </Button>
-                        {isAdmin ? (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-destructive hover:text-destructive"
-                            aria-label={`Xóa ${document.title}`}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setPendingDelete(document);
-                            }}
-                          >
-                            <Trash2 />
-                          </Button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DocumentList
+              documents={filteredDocuments}
+              departmentNames={departmentNames}
+              isAdmin={isAdmin}
+              view={view}
+              onOpen={setDetailDoc}
+              onDelete={setPendingDelete}
+            />
           )}
         </CardContent>
       </Card>
@@ -502,7 +497,14 @@ export function DocumentsPage() {
       >
         <form id="document-upload-form" onSubmit={handleUpload} className="space-y-4">
           {uploadError ? (
-            <Alert variant={uploadMutation.error instanceof ApiError && uploadMutation.error.status === 409 ? "warning" : "destructive"} title={uploadError.title}>
+            <Alert
+              variant={
+                uploadMutation.error instanceof ApiError && uploadMutation.error.status === 409
+                  ? "warning"
+                  : "destructive"
+              }
+              title={uploadError.title}
+            >
               {uploadError.description}
             </Alert>
           ) : null}
@@ -516,10 +518,18 @@ export function DocumentsPage() {
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
             className={cn(
-              "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
-              dragActive ? "border-primary bg-primary/5" : "border-border bg-muted/20",
+              "relative overflow-hidden rounded-2xl border-2 border-dashed p-5 text-center transition-colors",
+              dragActive
+                ? "border-primary bg-primary/10"
+                : "border-border bg-muted/20 hover:border-primary/40",
             )}
           >
+            {dragActive ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(80%_100%_at_50%_0%,hsl(var(--primary)/0.16),transparent_70%)]"
+              />
+            ) : null}
             <input
               ref={fileInputRef}
               id="document-file"
@@ -529,22 +539,29 @@ export function DocumentsPage() {
               onChange={handleFileChange}
             />
             {uploadForm.file ? (
-              <div className="flex items-center justify-between gap-3 text-left">
+              <div className="relative flex items-center justify-between gap-3 text-left">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-                    <FileText className="h-5 w-5" />
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <FileText className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <p className="truncate text-xs font-medium">{uploadForm.file.name}</p>
                     <p className="text-[10px] text-muted-foreground">
                       {formatBytes(uploadForm.file.size)} · Sẵn sàng bóc tách
                     </p>
+                    <button
+                      type="button"
+                      className="text-[10px] font-medium text-primary underline-offset-2 hover:underline"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Chọn tệp khác
+                    </button>
                   </div>
                 </div>
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 shrink-0"
+                  size="icon-sm"
+                  className="shrink-0"
                   aria-label="Bỏ chọn tệp"
                   onClick={() => acceptFile(null)}
                 >
@@ -552,9 +569,9 @@ export function DocumentsPage() {
                 </Button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                  <UploadCloud className="h-5 w-5" />
+              <div className="relative space-y-2">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <UploadCloud className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Kéo thả tệp vào đây hoặc{" "}
@@ -619,6 +636,14 @@ export function DocumentsPage() {
             </p>
           </div>
 
+          <div className="flex items-start gap-2 rounded-lg border border-hairline bg-muted/20 px-3 py-2 text-[10px] text-muted-foreground">
+            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+            <span>
+              Tệp gốc bị hủy ngay sau khi bóc tách; hệ thống chỉ giữ văn bản đã trích xuất cùng metadata
+              trong PostgreSQL và vector trong FAISS theo tenant.
+            </span>
+          </div>
+
           {isEmployee && !me?.department_id ? (
             <Alert variant="warning" title="Chưa thể tải lên">
               Tài khoản của bạn chưa thuộc phòng ban nào. Quản trị viên cần gán phòng ban trước khi bạn
@@ -660,21 +685,21 @@ export function DocumentsPage() {
           </Alert>
           {pendingDelete ? (
             <dl className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg border bg-muted/20 px-3 py-2">
+              <div className="rounded-lg border border-hairline bg-muted/20 px-3 py-2">
                 <dt className="text-[10px] uppercase tracking-wide">Tệp</dt>
                 <dd className="mt-0.5 truncate text-foreground">{pendingDelete.file_name}</dd>
               </div>
-              <div className="rounded-lg border bg-muted/20 px-3 py-2">
+              <div className="rounded-lg border border-hairline bg-muted/20 px-3 py-2">
                 <dt className="text-[10px] uppercase tracking-wide">Dung lượng</dt>
                 <dd className="mt-0.5 text-foreground">{formatBytes(pendingDelete.file_size_bytes)}</dd>
               </div>
-              <div className="rounded-lg border bg-muted/20 px-3 py-2">
+              <div className="rounded-lg border border-hairline bg-muted/20 px-3 py-2">
                 <dt className="text-[10px] uppercase tracking-wide">Parent / Child</dt>
                 <dd className="mt-0.5 text-foreground">
                   {formatNumber(pendingDelete.parent_chunk_count)} / {formatNumber(pendingDelete.child_chunk_count)}
                 </dd>
               </div>
-              <div className="rounded-lg border bg-muted/20 px-3 py-2">
+              <div className="rounded-lg border border-hairline bg-muted/20 px-3 py-2">
                 <dt className="text-[10px] uppercase tracking-wide">Phòng ban</dt>
                 <dd className="mt-0.5 truncate text-foreground">
                   {pendingDelete.department_id
@@ -690,8 +715,12 @@ export function DocumentsPage() {
             </Alert>
           ) : null}
           <p className="flex items-center gap-1.5">
-            <FolderTree className="h-3.5 w-3.5" /> Vector FAISS được dọn dẹp ngay trong cùng giao dịch xóa.
+            <FolderTree className="h-3.5 w-3.5" aria-hidden="true" /> Vector FAISS được dọn dẹp ngay trong cùng
+            giao dịch xóa.
           </p>
+          {pendingDelete ? (
+            <p className="font-mono text-[10px] text-muted-foreground">id={pendingDelete.id}</p>
+          ) : null}
         </div>
       </Dialog>
     </div>

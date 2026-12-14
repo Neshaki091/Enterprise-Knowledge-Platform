@@ -167,13 +167,13 @@ export function TenantsPage() {
         </div>
         <div className="rounded-xl border bg-card p-5 shadow-card">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Đang hoạt động</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-600">
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-success">
             {formatNumber(tenants.filter((tenant) => tenant.is_active).length)}
           </p>
         </div>
         <div className="rounded-xl border bg-card p-5 shadow-card">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Đang tạm khóa</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-red-600">
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-danger">
             {formatNumber(tenants.filter((tenant) => !tenant.is_active).length)}
           </p>
         </div>
@@ -228,7 +228,7 @@ export function TenantsPage() {
                     <TableRow key={tenant.id}>
                       <TableCell className="pl-5">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
                             <Building2 className="h-4 w-4" />
                           </div>
                           <div className="min-w-0">
@@ -276,7 +276,7 @@ export function TenantsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className={tenant.is_active ? "h-7 w-7 text-red-600 hover:bg-red-50" : "h-7 w-7 text-emerald-600 hover:bg-emerald-50"}
+                            className={tenant.is_active ? "h-7 w-7 text-danger hover:bg-danger/10" : "h-7 w-7 text-success hover:bg-success/10"}
                             title={tenant.is_active ? "Tạm khóa" : "Kích hoạt"}
                             disabled={isCurrent}
                             onClick={() => setConfirming(tenant)}

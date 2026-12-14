@@ -1,50 +1,42 @@
+@import "./styles/tokens.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  :root {
-    --background: 220 33% 98%;
-    --foreground: 224 36% 12%;
-    --card: 0 0% 100%;
-    --card-foreground: 224 36% 12%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 224 36% 12%;
-    --primary: 239 84% 60%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 20% 94%;
-    --secondary-foreground: 224 30% 18%;
-    --muted: 220 20% 95%;
-    --muted-foreground: 220 10% 46%;
-    --accent: 226 100% 96%;
-    --accent-foreground: 239 60% 40%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 220 18% 90%;
-    --input: 220 18% 86%;
-    --ring: 239 84% 60%;
-    --radius: 0.625rem;
-    --sidebar: 224 47% 9%;
-    --sidebar-foreground: 215 25% 88%;
-    --sidebar-muted: 218 15% 58%;
-    --sidebar-accent: 226 55% 17%;
-    --sidebar-border: 222 30% 18%;
-  }
-
   * {
     @apply border-border;
   }
 
   html {
     -webkit-text-size-adjust: 100%;
+    scrollbar-gutter: stable;
   }
 
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
+    min-height: 100dvh;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* Viền focus chỉ hiện khi điều hướng bàn phím, đồng bộ với ring của component. */
+  :focus:not(:focus-visible) {
+    outline: none;
   }
 
   ::selection {
-    @apply bg-primary/20;
+    background-color: hsl(var(--primary) / 0.28);
   }
 
   ::-webkit-scrollbar {
@@ -57,23 +49,129 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-slate-300/80 hover:bg-slate-400/80;
+    border-radius: 9999px;
+    background-color: hsl(var(--muted-foreground) / 0.28);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground) / 0.45);
+  }
+
+  /* Tôn trọng tuyệt đối lựa chọn giảm chuyển động của người dùng. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.35) transparent;
   }
 
   .text-balance {
     text-wrap: balance;
   }
 
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  .numeric {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  /* Lưới kỹ thuật mờ, dùng cho hero/empty state. */
   .grid-pattern {
     background-image:
-      linear-gradient(to right, rgb(148 163 184 / 0.08) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(148 163 184 / 0.08) 1px, transparent 1px);
+      linear-gradient(to right, hsl(var(--foreground) / 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--foreground) / 0.055) 1px, transparent 1px);
     background-size: 32px 32px;
+  }
+
+  /* Cực quang nền — TĨNH, không tốn GPU khi không cần (3D thật ở P1). */
+  .bg-aurora {
+    background-image:
+      radial-gradient(60% 55% at 18% 12%, hsl(var(--primary) / 0.32) 0%, transparent 62%),
+      radial-gradient(48% 42% at 82% 22%, hsl(var(--brand-2) / 0.28) 0%, transparent 66%),
+      radial-gradient(55% 48% at 50% 100%, hsl(var(--info) / 0.16) 0%, transparent 70%);
+  }
+
+  /* Glass chỉ dùng cho Topbar / composer / hero card (ngân sách 2 lớp). */
+  .glass {
+    background-color: hsl(var(--card) / 0.72);
+    backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(140%);
+  }
+
+  .glass-strong {
+    background-color: hsl(var(--popover) / 0.86);
+    backdrop-filter: blur(28px) saturate(150%);
+    -webkit-backdrop-filter: blur(28px) saturate(150%);
+  }
+
+  /* Nhiễu hạt rất nhẹ để phá cảm giác "phẳng" của gradient. */
+  .grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* Shimmer cho Skeleton: quét sáng bằng pseudo-element. */
+  .shimmer {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      hsl(var(--foreground) / 0.06) 45%,
+      hsl(var(--foreground) / 0.12) 50%,
+      hsl(var(--foreground) / 0.06) 55%,
+      transparent 100%
+    );
+    animation: shimmer 1.6s var(--ease-out) infinite;
+  }
+
+  .transition-spring {
+    transition-timing-function: var(--ease-spring);
+  }
+}
+
+/* Keyframes dùng trực tiếp trong CSS thuần (không qua utility Tailwind). */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes aurora-drift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.06);
+  }
+  100% {
+    transform: translate3d(-1%, 2%, 0) scale(1.03);
   }
 }

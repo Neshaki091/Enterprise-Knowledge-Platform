@@ -39,7 +39,7 @@ const markdownComponents: Components = {
     );
   },
   pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded-lg bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-100">
+    <pre className="my-2 overflow-x-auto rounded-lg border border-hairline bg-[hsl(224_47%_5%)] p-3 text-[11px] leading-relaxed text-slate-100">
       {children}
     </pre>
   ),

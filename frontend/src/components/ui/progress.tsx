@@ -12,10 +12,10 @@ export function Progress({ value, className, indicatorClassName, label }: Progre
   const clamped = Math.min(100, Math.max(0, value));
   const tone =
     indicatorClassName ??
-    (clamped >= 90 ? "bg-red-500" : clamped >= 70 ? "bg-amber-500" : "bg-emerald-500");
+    (clamped >= 90 ? "bg-danger" : clamped >= 70 ? "bg-warning" : "bg-success");
   return (
     <div
-      className={cn("h-2 w-full overflow-hidden rounded-full bg-muted", className)}
+      className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}
       role="progressbar"
       aria-valuenow={clamped}
       aria-valuemin={0}
@@ -23,7 +23,7 @@ export function Progress({ value, className, indicatorClassName, label }: Progre
       aria-label={label ?? "Tiến trình"}
     >
       <div
-        className={cn("h-full rounded-full transition-all duration-500", tone)}
+        className={cn("h-full rounded-full transition-all duration-500 ease-out", tone)}
         style={{ width: `${clamped}%` }}
       />
     </div>

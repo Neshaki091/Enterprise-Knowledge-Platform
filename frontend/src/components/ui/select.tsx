@@ -8,8 +8,9 @@ const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttributes<HT
       <select
         ref={ref}
         className={cn(
-          "flex h-9 w-full appearance-none rounded-lg border border-input bg-card px-3 pr-8 text-sm shadow-sm",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:border-ring",
+          "flex h-10 w-full appearance-none rounded-lg border border-input bg-background/50 px-3 pr-8 text-sm transition-colors",
+          "hover:border-input/80",
+          "focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
           "disabled:cursor-not-allowed disabled:opacity-50",
           className,
         )}

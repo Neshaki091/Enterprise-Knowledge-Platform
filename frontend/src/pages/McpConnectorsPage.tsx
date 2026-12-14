@@ -541,7 +541,7 @@ export function McpConnectorsPage() {
                       {tools.map((tool) => (
                         <div key={tool.name} className="rounded-lg border p-2.5 text-xs">
                           <div className="flex items-center gap-2 font-mono font-semibold text-foreground">
-                            <Terminal className="h-3.5 w-3.5 text-indigo-600" />
+                            <Terminal className="h-3.5 w-3.5 text-primary" />
                             <span>{tool.name}</span>
                           </div>
                           <p className="mt-1 text-muted-foreground">{tool.description}</p>
@@ -694,7 +694,7 @@ export function McpConnectorsPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Link2 className="h-4 w-4 text-indigo-500" /> Gắn Link MCP Server Ngoài
+                  <Link2 className="h-4 w-4 text-primary" /> Gắn Link MCP Server Ngoài
                 </CardTitle>
                 <CardDescription>
                   Dán thẳng link repo GitHub (<code>https://github.com/owner/repo</code> — public không cần token, private thêm PAT) hoặc đường dẫn HTTP/HTTPS của bất kỳ MCP Server nào (GitHub MCP, Notion, Jira...).
@@ -838,7 +838,7 @@ export function McpConnectorsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                className="text-red-600"
+                                className="text-danger"
                                 disabled={deleteMcpServerMutation.isPending}
                                 onClick={() => deleteMcpServerMutation.mutate(srv.id)}
                               >
@@ -993,9 +993,9 @@ export function McpConnectorsPage() {
           </div>
 
           {issuedToken ? (
-            <div className="space-y-2 rounded-lg border bg-emerald-50/60 p-3">
+            <div className="space-y-2 rounded-lg border bg-success/10 p-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-emerald-800">DB JWT đã ký (hết hạn sau {issuedToken.expires_in_seconds}s)</span>
+                <span className="font-semibold text-success">DB JWT đã ký (hết hạn sau {issuedToken.expires_in_seconds}s)</span>
                 <Button
                   type="button"
                   variant="outline"

@@ -73,7 +73,7 @@ function storageDelta(value: number): ReactNode {
   if (!value) return <span className="text-muted-foreground">—</span>;
   const sign = value > 0 ? "+" : "−";
   return (
-    <span className={value > 0 ? "text-emerald-600" : "text-red-600"}>
+    <span className={value > 0 ? "text-success" : "text-danger"}>
       {sign}
       {formatBytes(Math.abs(value))}
     </span>
@@ -119,7 +119,7 @@ export function TelemetryLogsCard({
       <CardHeader className="gap-3 xl:flex-row xl:items-end xl:justify-between">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <ScrollText className="h-4 w-4 text-slate-500" /> {title}
+            <ScrollText className="h-4 w-4 text-muted-foreground/70" /> {title}
           </CardTitle>
           <CardDescription>{description}</CardDescription>
         </div>

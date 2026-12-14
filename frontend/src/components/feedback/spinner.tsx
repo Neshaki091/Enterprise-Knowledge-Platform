@@ -10,8 +10,9 @@ export function FullPageLoader({ label = "Đang xác thực phiên làm việc�
   return (
     <div className="flex min-h-screen items-center justify-center bg-background">
       <div className="flex flex-col items-center gap-4">
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-950 shadow-pop">
-          <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+        <div className="relative flex h-12 w-12 items-center justify-center rounded-xl border border-hairline bg-card shadow-pop">
+          <div className="absolute inset-0 rounded-xl bg-primary/25 blur-lg" aria-hidden="true" />
+          <Loader2 className="relative h-6 w-6 animate-spin text-primary" />
         </div>
         <p className="text-sm text-muted-foreground">{label}</p>
       </div>

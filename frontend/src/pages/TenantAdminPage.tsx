@@ -197,7 +197,7 @@ export function TenantAdminPage() {
       <Card>
         <CardHeader className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Download className="h-4 w-4 text-sky-500" /> Xuất dữ liệu đánh giá RAGAS
+            <Download className="h-4 w-4 text-info" /> Xuất dữ liệu đánh giá RAGAS
           </CardTitle>
           <CardDescription>
             Tải JSONL.GZ (nén gzip) các lượt hỏi-đáp của tenant hiện tại trong tháng đã chọn: query, answer, context,
@@ -246,7 +246,7 @@ export function TenantAdminPage() {
             </Alert>
           ) : null}
           {exportSuccess ? (
-            <p className="text-xs font-medium text-emerald-600">{exportSuccess}</p>
+            <p className="text-xs font-medium text-success">{exportSuccess}</p>
           ) : null}
         </CardContent>
       </Card>
@@ -310,7 +310,7 @@ export function TenantAdminPage() {
         <Card>
           <CardHeader className="space-y-1">
             <CardTitle className="flex items-center gap-1.5">
-              <ThumbsUp className="h-4 w-4 text-emerald-500" /> Mức độ hài lòng của nhân viên
+              <ThumbsUp className="h-4 w-4 text-success" /> Mức độ hài lòng của nhân viên
             </CardTitle>
             <CardDescription>Tổng hợp đánh giá THUMBS_UP / THUMBS_DOWN từ Chat Feedback.</CardDescription>
           </CardHeader>
@@ -330,13 +330,13 @@ export function TenantAdminPage() {
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
                 <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <ThumbsUp className="h-3 w-3 text-emerald-600" /> Hữu ích
+                  <ThumbsUp className="h-3 w-3 text-success" /> Hữu ích
                 </span>
                 <span className="font-semibold tabular-nums">{formatNumber(thumbsUp)}</span>
               </div>
               <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2">
                 <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <ThumbsDown className="h-3 w-3 text-red-500" /> Chưa hữu ích
+                  <ThumbsDown className="h-3 w-3 text-danger" /> Chưa hữu ích
                 </span>
                 <span className="font-semibold tabular-nums">{formatNumber(thumbsDown)}</span>
               </div>
@@ -347,7 +347,7 @@ export function TenantAdminPage() {
         <Card>
           <CardHeader className="space-y-1">
             <CardTitle className="flex items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 text-indigo-500" /> Gói dịch vụ & hạn ngạch
+              <ShieldCheck className="h-4 w-4 text-primary" /> Gói dịch vụ & hạn ngạch
             </CardTitle>
             <CardDescription>
               Hạn ngạch hiện hành của {dashboard?.tenant_name ?? "doanh nghiệp"} (áp dụng tức thời cho mọi nhân viên).

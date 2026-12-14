@@ -1,102 +1,35 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import {
-  Bot,
-  CircleStop,
-  FileText,
-  Layers,
-  Link2,
-  MessageSquareText,
-  Paperclip,
-  Plus,
-  RefreshCw,
-  Send,
-  Sparkles,
-  ThumbsDown,
-  ThumbsUp,
-  Timer,
-  Undo2,
-  X,
-} from "lucide-react";
+import { useLocation } from "react-router-dom";
+import { Link2, Plus, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/features/auth/auth-context";
 import { agentApi, chatApi, departmentApi, systemApi } from "@/lib/api";
 import { ApiError, describeApiError, streamChat } from "@/lib/api-client";
-import { formatNumber } from "@/lib/utils";
 import type {
   AdHocMCPServerLink,
-  AgentLoopState,
   ChatAttachment,
-  ChatCitation,
   ChatEffort,
   ChatHistoryTurn,
   ChatMode,
-  ChatStreamDone,
-  CompressionStats,
   SearchResultItem,
 } from "@/lib/types";
-import { Input } from "@/components/ui/input";
-import { PageHeader } from "@/components/layout/page-header";
+import { AssistantMessage } from "@/components/chat/AssistantMessage";
+import { ChatComposer } from "@/components/chat/ChatComposer";
+import { ChatToolbar } from "@/components/chat/ChatToolbar";
+import { AssistantAvatar } from "@/components/chat/chat-meta";
+import type {
+  CitationTarget,
+  ConversationEntry,
+  FeedbackRating,
+  FeedbackVariables,
+} from "@/components/chat/chat-types";
 import { Alert } from "@/components/feedback/alert";
-import { EmptyState } from "@/components/feedback/empty-state";
 import { Spinner } from "@/components/feedback/spinner";
-import { MarkdownContent } from "@/components/knowledge/markdown-content";
-import { DocumentDetailDialog } from "@/components/knowledge/document-detail-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-
-type FeedbackRating = "THUMBS_UP" | "THUMBS_DOWN";
-type EntryStatus = "streaming" | "done" | "error" | "aborted";
-
-interface ConversationEntry {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  /** Câu hỏi gốc (assistant) phục vụ gửi feedback. */
-  query?: string;
-  mode?: ChatMode;
-  chunks?: SearchResultItem[];
-  citations?: ChatCitation[];
-  agentSteps?: AgentLoopState[];
-  compression?: CompressionStats;
-  done?: ChatStreamDone;
-  status?: EntryStatus;
-  error?: string;
-  feedback?: FeedbackRating;
-  startedAt?: number;
-  firstTokenMs?: number | null;
-}
-
-interface CitationTarget {
-  documentId: string;
-  childChunkId: string | null;
-  heading: string | null;
-}
-
-interface FeedbackVariables {
-  entryId: string;
-  query: string;
-  answer: string;
-  rating: FeedbackRating;
-}
-
-const MODE_LABELS: Record<ChatMode, string> = {
-  hybrid: "Hybrid",
-  real: "Real LLM",
-  retrieval_only: "Chỉ truy xuất",
-};
-
-const TOP_K_OPTIONS = [1, 2, 3, 5, 8, 10];
-const CONTEXT_TOKEN_OPTIONS = [250, 400, 550, 800, 1200];
+import { Input } from "@/components/ui/input";
+import { DocumentDetailDialog } from "@/components/knowledge/document-detail-dialog";
 
 const EXAMPLE_QUESTIONS = [
   "Tóm tắt quy trình nghỉ phép của nhân viên",
@@ -205,62 +138,10 @@ function historyToEntries(turns: ChatHistoryTurn[]): ConversationEntry[] {
   return result;
 }
 
-/** Hiển thị thống kê nén ngữ cảnh 3 tầng do backend trả về trong sự kiện chunks/done. */
-function CompressionSummary({
-  stats,
-  done,
-}: {
-  stats?: CompressionStats;
-  done?: ChatStreamDone;
-}) {
-  if (!stats) return null;
-  const savingsRaw = done?.tokens_saved_percent ?? stats.savings_percent;
-  const savings = typeof savingsRaw === "number" ? savingsRaw : null;
-  const original = typeof stats.original_tokens === "number" ? stats.original_tokens : null;
-  const compressed = typeof stats.compressed_tokens === "number" ? stats.compressed_tokens : null;
-  const retainedRaw = done?.retained_chunks ?? stats.retained_chunks;
-  const retained = typeof retainedRaw === "number" ? retainedRaw : null;
-  const promptTokens = typeof stats.prompt_input_tokens === "number" ? stats.prompt_input_tokens : null;
-
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      {savings !== null ? (
-        <Badge variant="success" className="font-mono" title="Tỷ lệ token tiết kiệm sau Dynamic Threshold ➔ Dedup ➔ Sentence Compression">
-          nén {savings.toFixed(1)}%
-        </Badge>
-      ) : null}
-      {original !== null && compressed !== null ? (
-        <Badge variant="outline" className="font-mono">
-          {formatNumber(original)} → {formatNumber(compressed)} tok
-        </Badge>
-      ) : null}
-      {retained !== null ? <Badge variant="secondary">{retained} chunks</Badge> : null}
-      {promptTokens !== null ? (
-        <Badge variant="info" className="font-mono">
-          prompt {formatNumber(promptTokens)} tok
-        </Badge>
-      ) : null}
-    </div>
-  );
-}
-
-/** Chấm nhấp nháy khi chờ token đầu tiên từ LLM. */
-function StreamingDots({ label }: { label: string }) {
-  return (
-    <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-      <span className="flex items-center gap-1">
-        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400" />
-        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:120ms]" />
-        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:240ms]" />
-      </span>
-      {label}
-    </span>
-  );
-}
-
 /** Trang RAG Streaming Chat: chunks/citations hiển thị trước, token chảy sau, feedback và trích dẫn mở đúng đoạn. */
 export function ChatPage() {
   const { me, isAdmin } = useAuth();
+  const location = useLocation();
   const [entries, setEntries] = useState<ConversationEntry[]>([]);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<ChatMode>("hybrid");
@@ -276,7 +157,7 @@ export function ChatPage() {
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentUploading, setAttachmentUploading] = useState(false);
 
-  // Độ sâu tra cứu hợp nhất: 'fast' (ít vòng lặp / 1 bước RAG) vs 'high' (Agent Loop nhiều vòng)
+  // Độ sâu tra cứu: 'fast' (1 bước RAG) vs 'high' (Agent Loop nhiều vòng).
   const [effort, setEffort] = useState<ChatEffort>("fast");
   const [showMcpPanel, setShowMcpPanel] = useState(false);
   const [adhocLinks, setAdhocLinks] = useState<AdHocMCPServerLink[]>([]);
@@ -287,7 +168,6 @@ export function ChatPage() {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
   const tenantId = me?.tenant_id;
 
   const departmentsQuery = useQuery({ queryKey: ["departments"], queryFn: departmentApi.list });
@@ -358,7 +238,7 @@ export function ChatPage() {
       .history(sessionId, 50)
       .then((response) => {
         if (cancelled) return;
-        const loaded = historyToEntries(response.turns);
+        const loaded = historyToEntries(response.turns ?? []);
         setEntries((current) => (current.length === 0 ? loaded : current));
       })
       .catch((error) => {
@@ -384,7 +264,7 @@ export function ChatPage() {
     chatApi
       .attachments(sessionId)
       .then((response) => {
-        if (!cancelled) setAttachments(response.attachments);
+        if (!cancelled) setAttachments(response.attachments ?? []);
       })
       .catch(() => {
         if (!cancelled) setAttachments([]);
@@ -458,7 +338,6 @@ export function ChatPage() {
       toast.error(describeApiError(error, "Không tải được tài liệu đính kèm."));
     } finally {
       setAttachmentUploading(false);
-      if (attachmentInputRef.current) attachmentInputRef.current.value = "";
     }
   };
 
@@ -578,13 +457,6 @@ export function ChatPage() {
     }
   };
 
-  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void sendQuery(input);
-    }
-  };
-
   const resetConversation = (): void => {
     abortRef.current?.abort();
     const nextSession = createSessionId();
@@ -595,6 +467,7 @@ export function ChatPage() {
     setCooldownUntil(null);
     setHistoryLoading(false);
     setAttachments([]);
+    setInput("");
   };
 
   const rollbackLastTurn = async (): Promise<void> => {
@@ -626,6 +499,21 @@ export function ChatPage() {
     }
   };
 
+  // Nhận câu hỏi prefill / yêu cầu phiên mới từ Dashboard hoặc Command Palette.
+  useEffect(() => {
+    const state = location.state as
+      | { prefill?: string; at?: number; newChat?: number }
+      | null;
+    if (!state) return;
+    if (typeof state.newChat === "number") resetConversation();
+    if (typeof state.prefill === "string" && state.prefill.trim().length > 0) {
+      setInput(state.prefill.trim().slice(0, 2000));
+    }
+    window.history.replaceState({}, "");
+    // resetConversation chỉ dùng setter nên an toàn khi phụ thuộc location.state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
+
   const sendDisabled =
     input.trim().length < 2 || isStreaming || cooldownSeconds > 0 || attachmentUploading;
 
@@ -634,234 +522,157 @@ export function ChatPage() {
   ) : !health ? (
     <Badge variant="outline">Đang kiểm tra LLM…</Badge>
   ) : health.llm_real_configured ? (
-    <Badge variant="success">
-      <span className="mr-1 h-1.5 w-1.5 rounded-full bg-emerald-500" /> LLM thật sẵn sàng
+    <Badge variant="success" dot>
+      LLM thật sẵn sàng
     </Badge>
   ) : (
-    <Badge variant="warning">
-      <span className="mr-1 h-1.5 w-1.5 rounded-full bg-amber-500" /> Mock grounded (chưa cấu hình khóa)
+    <Badge variant="warning" dot>
+      Mock grounded
     </Badge>
   );
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Trợ lý tri thức"
-        description="Hỏi đáp RAG theo thời gian thực: truy xuất FAISS + FTS, lọc ngữ cảnh 3 tầng rồi mới sinh câu trả lời. Session memory dùng các lượt gần nhất; Hoàn tác xoá lượt cuối khỏi lịch sử."
-        actions={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => void rollbackLastTurn()}
-              disabled={!canRollback || rollingBack}
-              title="Xoá lượt hỏi-đáp gần nhất khỏi phiên và session memory"
-            >
-              <Undo2 /> {rollingBack ? "Đang hoàn tác..." : "Hoàn tác lượt cuối"}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={resetConversation}
-              disabled={entries.length === 0 || attachmentUploading}
-            >
-              <RefreshCw /> Cuộc trò chuyện mới
-            </Button>
-          </>
-        }
-      />
+    <div className="flex min-h-0 w-full flex-col" data-testid="chat-page">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline bg-card/40 px-4 py-3">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold tracking-tight">Trợ lý tri thức</h1>
+          <p className="hidden truncate text-[11px] text-muted-foreground sm:block">
+            Hỏi đáp RAG theo thời gian thực · Session memory dùng các lượt gần nhất · Hoàn tác xoá lượt
+            cuối khỏi lịch sử
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void rollbackLastTurn()}
+            disabled={!canRollback || rollingBack}
+            title="Xoá lượt hỏi-đáp gần nhất khỏi phiên và session memory"
+          >
+            <Undo2 /> {rollingBack ? "Đang hoàn tác..." : "Hoàn tác lượt cuối"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={resetConversation}
+            disabled={entries.length === 0 || attachmentUploading}
+          >
+            <RefreshCw /> Cuộc trò chuyện mới
+          </Button>
+        </div>
+      </div>
 
       {health && !health.llm_real_configured ? (
-        <Alert variant="info" title="Backend chưa cấu hình khóa LLM">
-          Chế độ <span className="font-medium">Hybrid</span> tự chuyển sang Mock grounded answer dựa trên ngữ cảnh
-          truy xuất; chế độ <span className="font-medium">Real</span> sẽ báo lỗi 503 sau khi trả chunks. Cấu hình
-          API key trên server (không nhập vào trình duyệt) để bật LLM thật.
-        </Alert>
+        <div className="shrink-0 px-4 pt-2.5">
+          <Alert variant="info" title="Backend chưa cấu hình khóa LLM">
+            Chế độ <span className="font-medium">Hybrid</span> tự chuyển sang Mock grounded answer dựa
+            trên ngữ cảnh truy xuất; chế độ <span className="font-medium">Real</span> sẽ báo lỗi 503 sau
+            khi trả chunks. Cấu hình API key trên server (không nhập vào trình duyệt) để bật LLM thật.
+          </Alert>
+        </div>
       ) : null}
 
       {mode === "real" && health && !health.llm_real_configured ? (
-        <Alert variant="warning" title="Real LLM chưa khả dụng">
-          Chế độ này bắt buộc cấu hình LLM_API_URL và GOOGLE_API_KEY/LLM_API_KEY ở backend. Luồng SSE vẫn trả
-          chunks/citations trước khi phát sự kiện lỗi để bạn kiểm chứng.
-        </Alert>
+        <div className="shrink-0 px-4 pt-2.5">
+          <Alert variant="warning" title="Real LLM chưa khả dụng">
+            Chế độ này bắt buộc cấu hình LLM_API_URL và GOOGLE_API_KEY/LLM_API_KEY ở backend. Luồng SSE
+            vẫn trả chunks/citations trước khi phát sự kiện lỗi để bạn kiểm chứng.
+          </Alert>
+        </div>
       ) : null}
 
-      <Card className="overflow-hidden">
-        <div className="grid gap-2 border-b bg-muted/30 px-4 py-3 sm:grid-cols-2 lg:grid-cols-[170px_120px_150px_190px_auto] lg:items-end">
-          <div className="space-y-1">
-            <Label htmlFor="chat-mode" className="text-[10px] uppercase tracking-wide">
-              Chế độ suy luận
-            </Label>
-            <Select
-              id="chat-mode"
-              className="h-8 text-xs"
-              value={mode}
-              onChange={(event) => setMode(event.target.value as ChatMode)}
-              disabled={isStreaming}
-            >
-              <option value="hybrid">Hybrid (khuyến nghị)</option>
-              <option value="retrieval_only">Chỉ truy xuất</option>
-              <option value="real">Real LLM (bắt buộc)</option>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="chat-top-k" className="text-[10px] uppercase tracking-wide">
-              Top-K
-            </Label>
-            <Select
-              id="chat-top-k"
-              className="h-8 text-xs"
-              value={topK}
-              onChange={(event) => setTopK(event.target.value)}
-              disabled={isStreaming}
-            >
-              {TOP_K_OPTIONS.map((value) => (
-                <option key={value} value={value}>
-                  {value} chunks
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="chat-context" className="text-[10px] uppercase tracking-wide">
-              Trần ngữ cảnh
-            </Label>
-            <Select
-              id="chat-context"
-              className="h-8 text-xs"
-              value={contextTokens}
-              onChange={(event) => setContextTokens(event.target.value)}
-              disabled={isStreaming}
-            >
-              {CONTEXT_TOKEN_OPTIONS.map((value) => (
-                <option key={value} value={value}>
-                  {value} tokens
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="chat-department" className="text-[10px] uppercase tracking-wide">
-              Phòng ban
-            </Label>
-            <Select
-              id="chat-department"
-              className="h-8 text-xs"
-              value={departmentId}
-              onChange={(event) => setDepartmentId(event.target.value)}
-              disabled={isStreaming}
-            >
-              <option value="">Toàn bộ phạm vi được phép</option>
-              {selectableDepartments.map((department) => (
-                <option key={department.id} value={department.id}>
-                  {department.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="flex flex-wrap items-center justify-start gap-2 lg:justify-end">
-            <div className="inline-flex rounded-md border bg-background p-0.5" role="group" aria-label="Độ sâu tra cứu">
-              <button
-                type="button"
-                disabled={isStreaming}
-                onClick={() => setEffort("fast")}
-                title="Fast: chạy ít vòng lặp (1 bước RAG cho nội bộ = 1 RPM, hoặc <= 2 bước khi gắn link MCP)"
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  effort === "fast"
-                    ? "bg-indigo-600 text-white"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Fast (Ít vòng)
-              </button>
-              <button
-                type="button"
-                disabled={isStreaming}
-                onClick={() => setEffort("high")}
-                title="High: chạy nhiều vòng lặp Agent (<= 5 bước) suy luận sâu đa nguồn MCP"
-                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                  effort === "high"
-                    ? "bg-indigo-600 text-white"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                High (Nhiều vòng)
-              </button>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant={showMcpPanel || adhocLinks.length > 0 || selectedSavedServerIds.length > 0 ? "secondary" : "outline"}
-              disabled={isStreaming}
-              onClick={() => setShowMcpPanel((prev) => !prev)}
-              title="Gắn link MCP Server ngoài để AI Agent tra cứu thêm nguồn"
-            >
-              <Link2 className="h-3.5 w-3.5" /> Link MCP ({adhocLinks.length + selectedSavedServerIds.length})
-            </Button>
-            {providerBadge}
-          </div>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-hairline">
+        <ChatToolbar
+          mode={mode}
+          onModeChange={setMode}
+          topK={topK}
+          onTopKChange={setTopK}
+          contextTokens={contextTokens}
+          onContextTokensChange={setContextTokens}
+          departmentId={departmentId}
+          onDepartmentChange={setDepartmentId}
+          departments={selectableDepartments}
+          effort={effort}
+          onEffortChange={setEffort}
+          isStreaming={isStreaming}
+          mcpLinkCount={adhocLinks.length + selectedSavedServerIds.length}
+          mcpOpen={showMcpPanel}
+          onToggleMcp={() => setShowMcpPanel((previous) => !previous)}
+          providerBadge={providerBadge}
+        />
 
         {showMcpPanel ? (
-          <div className="space-y-2 border-b bg-indigo-50/40 px-4 py-2.5 text-xs dark:bg-indigo-950/20">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="flex items-center gap-1 font-medium text-indigo-700 dark:text-indigo-300">
-                <Link2 className="h-3.5 w-3.5" /> Gắn Link MCP Server cho phiên Agent:
+          <div className="shrink-0 space-y-2 border-b border-hairline bg-primary/[0.04] px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="flex items-center gap-1 font-medium text-primary">
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" /> Gắn link MCP Server cho phiên Agent:
               </span>
-              {savedMcpServers.map((srv) => {
-                const selected = selectedSavedServerIds.includes(srv.id);
+              {savedMcpServers.map((server) => {
+                const selected = selectedSavedServerIds.includes(server.id);
                 return (
                   <button
-                    key={srv.id}
+                    key={server.id}
                     type="button"
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    className={
                       selected
-                        ? "border-indigo-600 bg-indigo-600 text-white"
-                        : "bg-background text-foreground hover:bg-muted"
-                    }`}
+                        ? "rounded-full border border-primary bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground"
+                        : "rounded-full border border-hairline bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
+                    }
                     onClick={() =>
-                      setSelectedSavedServerIds((prev) =>
-                        selected ? prev.filter((id) => id !== srv.id) : [...prev, srv.id],
+                      setSelectedSavedServerIds((previous) =>
+                        selected
+                          ? previous.filter((id) => id !== server.id)
+                          : [...previous, server.id],
                       )
                     }
                   >
-                    {srv.name}
+                    {server.name}
                   </button>
                 );
               })}
-              {adhocLinks.map((lnk, idx) => (
+              {adhocLinks.map((link, index) => (
                 <span
-                  key={`${lnk.name}-${idx}`}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
+                  key={`${link.name}-${index}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-[11px] font-medium text-success"
                 >
-                  {lnk.name} ({lnk.url})
+                  {link.name} ({link.url})
                   <button
                     type="button"
-                    aria-label={`Gỡ ${lnk.name}`}
-                    onClick={() => setAdhocLinks((prev) => prev.filter((_, i) => i !== idx))}
+                    aria-label={`Gỡ ${link.name}`}
+                    onClick={() => setAdhocLinks((previous) => previous.filter((_, i) => i !== index))}
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </span>
               ))}
+              {savedMcpServers.length === 0 && adhocLinks.length === 0 ? (
+                <span className="text-[10px] text-muted-foreground">
+                  Chưa có MCP Server đã lưu — dán link bên dưới để dùng tạm.
+                </span>
+              ) : null}
             </div>
             <div className="grid gap-2 sm:grid-cols-[130px_1fr_170px_auto]">
               <Input
                 className="h-8 text-xs font-mono"
                 placeholder="tên-server"
                 value={linkName}
-                onChange={(e) => setLinkName(e.target.value)}
+                onChange={(event) => setLinkName(event.target.value)}
+                aria-label="Tên MCP server"
               />
               <Input
                 className="h-8 text-xs font-mono"
                 placeholder="Dán link repo GitHub (https://github.com/owner/repo) hoặc URL MCP"
                 value={linkUrl}
-                onChange={(e) => setLinkUrl(e.target.value)}
+                onChange={(event) => setLinkUrl(event.target.value)}
+                aria-label="URL MCP server"
               />
               <Input
                 className="h-8 text-xs"
                 type="password"
                 placeholder="GitHub PAT / Bearer Token (trống nếu public)"
                 value={linkToken}
-                onChange={(e) => setLinkToken(e.target.value)}
+                onChange={(event) => setLinkToken(event.target.value)}
+                aria-label="Token MCP server"
               />
               <Button
                 type="button"
@@ -869,8 +680,8 @@ export function ChatPage() {
                 variant="outline"
                 disabled={!linkName.trim() || !linkUrl.trim()}
                 onClick={() => {
-                  setAdhocLinks((prev) => [
-                    ...prev.filter((item) => item.name !== linkName.trim()),
+                  setAdhocLinks((previous) => [
+                    ...previous.filter((item) => item.name !== linkName.trim()),
                     {
                       name: linkName.trim(),
                       url: linkUrl.trim(),
@@ -890,392 +701,91 @@ export function ChatPage() {
 
         <div
           ref={scrollRef}
-          className="h-[54vh] min-h-[400px] space-y-5 overflow-y-auto px-4 py-5 lg:px-5"
+          className="scrollbar-thin min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4 sm:px-4"
           aria-live="polite"
         >
           {historyLoading && entries.length === 0 ? (
-            <div className="flex h-full min-h-[240px] items-center justify-center gap-2 text-xs text-muted-foreground">
+            <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-xs text-muted-foreground">
               <Spinner /> Đang tải lịch sử hội thoại…
             </div>
           ) : entries.length === 0 ? (
-            <EmptyState
-              icon={MessageSquareText}
-              title="Bắt đầu cuộc trò chuyện với kho tri thức"
-              description="Câu trả lời chỉ dựa trên tài liệu trong phạm vi được cấp quyền. Nếu ngữ cảnh không đủ, trợ lý sẽ từ chối suy đoán thay vì bịa câu trả lời."
-              action={
-                <div className="flex max-w-xl flex-wrap items-center justify-center gap-2">
-                  {EXAMPLE_QUESTIONS.map((question) => (
-                    <Button
-                      key={question}
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void sendQuery(question)}
-                    >
+            <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-6 py-6">
+              <div className="flex flex-col items-center gap-3 text-center">
+                <span className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-info via-primary to-brand2 shadow-glow">
+                  <Sparkles className="h-5 w-5 text-white" aria-hidden="true" />
+                </span>
+                <h2 className="text-base font-semibold tracking-tight">
+                  Bắt đầu cuộc trò chuyện với kho tri thức
+                </h2>
+                <p className="max-w-lg text-xs leading-relaxed text-muted-foreground">
+                  Câu trả lời chỉ dựa trên tài liệu trong phạm vi được cấp quyền. Nếu ngữ cảnh không
+                  đủ, trợ lý sẽ từ chối suy đoán thay vì bịa câu trả lời.
+                </p>
+              </div>
+              <div className="grid w-full max-w-2xl gap-2 sm:grid-cols-3">
+                {EXAMPLE_QUESTIONS.map((question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    onClick={() => void sendQuery(question)}
+                    className="group rounded-xl border border-hairline bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-raise"
+                  >
+                    <span className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                      <Sparkles className="h-2.5 w-2.5 text-primary" aria-hidden="true" /> Gợi ý
+                    </span>
+                    <span className="block text-[11px] leading-relaxed text-foreground/85 group-hover:text-foreground">
                       {question}
-                    </Button>
-                  ))}
-                </div>
-              }
-            />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
           ) : (
             entries.map((entry) =>
               entry.role === "user" ? (
                 <div key={entry.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground shadow-sm">
                     {entry.content}
                   </div>
                 </div>
               ) : (
                 <div key={entry.id} className="flex gap-2.5 sm:gap-3">
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-950 text-indigo-300">
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-2">
-                    {entry.agentSteps && entry.agentSteps.length > 0 ? (
-                      <div className="overflow-hidden rounded-lg border border-indigo-200/70 bg-indigo-50/30 dark:border-indigo-900 dark:bg-indigo-950/20">
-                        <div className="flex items-center justify-between border-b px-3 py-2">
-                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                            <Bot className="h-3.5 w-3.5" />
-                            Vòng lặp AI Agent ({entry.agentSteps.length} sự kiện)
-                          </p>
-                          <Badge variant="outline" className="font-mono text-[10px]">
-                            {entry.agentSteps[entry.agentSteps.length - 1]?.status}
-                          </Badge>
-                        </div>
-                        <div className="max-h-56 space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
-                          {entry.agentSteps.map((st, idx) => (
-                            <details key={idx} className="rounded border bg-background/80 px-2.5 py-1.5">
-                              <summary className="cursor-pointer font-medium">
-                                Bước {st.step} [{st.status}] — {st.task} ({st.tool_list.length} tools)
-                              </summary>
-                              <div className="mt-1.5 space-y-1 font-mono text-[10px] text-muted-foreground">
-                                <div>
-                                  <strong>plan:</strong> {st.plan.join(" → ")}
-                                </div>
-                                <div>
-                                  <strong>tool_list:</strong>{" "}
-                                  {st.tool_list.map((t) => `${t.server ?? "mcp"}:${t.name}`).join(", ")}
-                                </div>
-                                {st.pretask_result ? (
-                                  <div className="whitespace-pre-wrap break-words rounded bg-muted/50 p-1.5">
-                                    <strong>pretask_result:</strong> {st.pretask_result.slice(0, 400)}
-                                  </div>
-                                ) : null}
-                              </div>
-                            </details>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {entry.chunks && entry.chunks.length > 0 ? (
-                      <div className="overflow-hidden rounded-lg border bg-muted/20">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
-                          <p className="flex items-center gap-1.5 text-[11px] font-medium">
-                            <Layers className="h-3.5 w-3.5 text-indigo-500" />
-                            Ngữ cảnh đã truy xuất ({entry.chunks.length} chunks)
-                          </p>
-                          <CompressionSummary stats={entry.compression} done={entry.done} />
-                        </div>
-                        <ol className="max-h-44 divide-y overflow-y-auto">
-                          {entry.chunks.map((chunk, index) => (
-                            <li key={chunk.child_chunk_id}>
-                              <button
-                                type="button"
-                                className="flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/50"
-                                onClick={() =>
-                                  setTarget({
-                                    documentId: chunk.document_id,
-                                    childChunkId: chunk.child_chunk_id,
-                                    heading: chunk.heading,
-                                  })
-                                }
-                              >
-                                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[9px] font-semibold text-indigo-600">
-                                  {index + 1}
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-[11px] font-medium">
-                                    {chunk.document_title}
-                                    {chunk.heading ? ` — ${chunk.heading}` : ""}
-                                  </span>
-                                  <span className="block truncate text-[10px] text-muted-foreground">
-                                    {chunk.child_content}
-                                  </span>
-                                </span>
-                                <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                                  {chunk.rrf_score.toFixed(3)}
-                                </span>
-                              </button>
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    ) : null}
-
-                    <div className="rounded-xl border bg-card px-4 py-3 text-sm shadow-sm">
-                      {entry.content ? (
-                        <MarkdownContent content={entry.content} />
-                      ) : entry.status === "streaming" ? (
-                        <StreamingDots
-                          label={
-                            entry.chunks
-                              ? "Đã có ngữ cảnh, đang chờ LLM sinh token đầu tiên…"
-                              : "Đang truy xuất FAISS + FTS và lọc ngữ cảnh 3 tầng…"
-                          }
-                        />
-                      ) : entry.status === "done" && entry.mode === "retrieval_only" ? (
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          Chế độ chỉ truy xuất không gọi mô hình sinh. Hãy đọc các phân đoạn ngữ cảnh phía trên
-                          hoặc mở tài liệu gốc để kiểm chứng.
-                        </p>
-                      ) : entry.status === "done" ? (
-                        <p className="text-xs text-muted-foreground">Mô hình không trả về nội dung.</p>
-                      ) : null}
-
-                      {entry.status === "streaming" && entry.content ? (
-                        <div className="mt-2 flex items-center gap-2 text-[10px] text-muted-foreground">
-                          <Spinner className="h-3 w-3" /> Đang sinh câu trả lời…
-                        </div>
-                      ) : null}
-
-                      {entry.error ? (
-                        <Alert
-                          variant="destructive"
-                          title="Không thể hoàn tất câu trả lời"
-                          className="mt-3"
-                        >
-                          {entry.error}
-                        </Alert>
-                      ) : null}
-
-                      {entry.status === "aborted" ? (
-                        <Alert variant="info" title="Đã dừng phản hồi" className="mt-3">
-                          Bạn đã dừng luồng stream. Phần nội dung đã nhận vẫn được giữ nguyên.
-                        </Alert>
-                      ) : null}
-                    </div>
-
-                    {entry.citations && entry.citations.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Trích dẫn
-                        </span>
-                        {entry.citations.map((citation, index) => (
-                          <button
-                            key={`${citation.document_id}-${citation.child_chunk_id ?? citation.heading ?? index}`}
-                            type="button"
-                            title={`Mở ${citation.document_title}${citation.heading ? ` — ${citation.heading}` : ""}`}
-                            onClick={() =>
-                              setTarget({
-                                documentId: citation.document_id,
-                                childChunkId: citation.child_chunk_id ?? null,
-                                heading: citation.heading,
-                              })
-                            }
-                            className="inline-flex max-w-[300px] items-center gap-1.5 rounded-full border bg-card px-2 py-1 text-[10px] text-muted-foreground transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-foreground"
-                          >
-                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[9px] font-semibold text-indigo-600">
-                              {index + 1}
-                            </span>
-                            <span className="truncate">
-                              {citation.document_title}
-                              {citation.heading ? ` — ${citation.heading}` : ""}
-                            </span>
-                            <span className="shrink-0 font-mono">{citation.score.toFixed(3)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    {entry.done?.attachment_sources && entry.done.attachment_sources.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                          Nguồn đính kèm
-                        </span>
-                        {entry.done.attachment_sources.map((source) => (
-                          <span
-                            key={`${source.attachment_id}-${source.chunk_id}`}
-                            className="inline-flex max-w-[300px] items-center gap-1.5 rounded-full border border-dashed bg-card px-2 py-1 text-[10px] text-muted-foreground"
-                            title="Tài liệu riêng của phiên chat; người khác không truy cập được."
-                          >
-                            <Paperclip className="h-3 w-3 shrink-0 text-indigo-500" />
-                            <span className="truncate">{source.file_name}</span>
-                            <span className="shrink-0 font-mono">{source.score.toFixed(3)}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-
-                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-                      <Badge variant="outline">{MODE_LABELS[entry.mode ?? "hybrid"]}</Badge>
-                      {typeof entry.firstTokenMs === "number" ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Timer className="h-3 w-3" /> Token đầu {formatNumber(entry.firstTokenMs)} ms
-                        </span>
-                      ) : null}
-                      {entry.done ? (
-                        <span>≈{formatNumber(entry.done.output_tokens)} output tokens</span>
-                      ) : null}
-                      {entry.status === "error" ? (
-                        <span className="inline-flex items-center gap-1 text-red-600">
-                          <FileText className="h-3 w-3" /> Luồng bị gián đoạn
-                        </span>
-                      ) : null}
-                      {entry.status === "done" && entry.content.trim() && entry.query ? (
-                        <span className="ml-auto flex items-center gap-1">
-                          <span className="hidden sm:inline">Hữu ích?</span>
-                          <Button
-                            variant={entry.feedback === "THUMBS_UP" ? "secondary" : "ghost"}
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Đánh giá hữu ích"
-                            aria-pressed={entry.feedback === "THUMBS_UP"}
-                            disabled={feedbackMutation.isPending || Boolean(entry.feedback)}
-                            onClick={() =>
-                              feedbackMutation.mutate({
-                                entryId: entry.id,
-                                query: entry.query as string,
-                                answer: entry.content,
-                                rating: "THUMBS_UP",
-                              })
-                            }
-                          >
-                            <ThumbsUp
-                              className={
-                                entry.feedback === "THUMBS_UP"
-                                  ? "h-3.5 w-3.5 text-emerald-600"
-                                  : "h-3.5 w-3.5"
-                              }
-                            />
-                          </Button>
-                          <Button
-                            variant={entry.feedback === "THUMBS_DOWN" ? "secondary" : "ghost"}
-                            size="icon"
-                            className="h-7 w-7"
-                            aria-label="Đánh giá chưa hữu ích"
-                            aria-pressed={entry.feedback === "THUMBS_DOWN"}
-                            disabled={feedbackMutation.isPending || Boolean(entry.feedback)}
-                            onClick={() =>
-                              feedbackMutation.mutate({
-                                entryId: entry.id,
-                                query: entry.query as string,
-                                answer: entry.content,
-                                rating: "THUMBS_DOWN",
-                              })
-                            }
-                          >
-                            <ThumbsDown
-                              className={
-                                entry.feedback === "THUMBS_DOWN"
-                                  ? "h-3.5 w-3.5 text-red-600"
-                                  : "h-3.5 w-3.5"
-                              }
-                            />
-                          </Button>
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
+                  <AssistantAvatar />
+                  <AssistantMessage
+                    entry={entry}
+                    onOpenCitation={setTarget}
+                    onFeedback={(rating: FeedbackRating) => {
+                      if (!entry.query) return;
+                      feedbackMutation.mutate({
+                        entryId: entry.id,
+                        query: entry.query,
+                        answer: entry.content,
+                        rating,
+                      });
+                    }}
+                    feedbackPending={feedbackMutation.isPending}
+                  />
                 </div>
               ),
             )
           )}
         </div>
 
-        <div className="border-t bg-card p-3">
-          {cooldownSeconds > 0 ? (
-            <Alert variant="warning" title="Tạm thời chạm hạn mức" className="mb-2">
-              Tenant đã dùng hết 30 RPM / 16K TPM. Vui lòng chờ{" "}
-              <span className="font-mono font-semibold">{cooldownSeconds}s</span> rồi gửi lại.
-            </Alert>
-          ) : null}
-          {attachments.length > 0 ? (
-            <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Đính kèm riêng
-              </span>
-              {attachments.map((attachment) => (
-                <span
-                  key={attachment.id}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-[10px]"
-                  title={`Chỉ bạn thấy file này. Tự hết hạn lúc ${new Date(attachment.expires_at).toLocaleString()}.`}
-                >
-                  <Paperclip className="h-3 w-3 shrink-0 text-indigo-500" />
-                  <span className="max-w-[220px] truncate font-medium">{attachment.file_name}</span>
-                  <span className="shrink-0 text-muted-foreground">{attachment.chunk_count} đoạn</span>
-                  <button
-                    type="button"
-                    className="rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                    aria-label={`Xoá ${attachment.file_name}`}
-                    disabled={attachmentUploading}
-                    onClick={() => void removeAttachment(attachment.id)}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          <input
-            ref={attachmentInputRef}
-            type="file"
-            className="hidden"
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.md,.csv"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void uploadAttachment(file);
-            }}
-          />
-          <div className="relative">
-            <Textarea
-              rows={2}
-              className="min-h-[76px] resize-none pb-9 pr-36 text-sm"
-              placeholder="Đặt câu hỏi về tài liệu doanh nghiệp (2–2000 ký tự)…"
-              value={input}
-              maxLength={2000}
-              onChange={(event) => setInput(event.target.value)}
-              onKeyDown={handleComposerKeyDown}
-            />
-            <div className="absolute bottom-2 right-2 flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
-                title="Đính kèm tài liệu riêng cho phiên chat (chỉ bạn thấy, tự hết hạn)"
-                aria-label="Đính kèm tài liệu"
-                disabled={isStreaming || attachmentUploading}
-                onClick={() => attachmentInputRef.current?.click()}
-              >
-                {attachmentUploading ? (
-                  <Spinner className="h-3.5 w-3.5" />
-                ) : (
-                  <Paperclip className="h-3.5 w-3.5" />
-                )}
-              </Button>
-              <span className="text-[10px] tabular-nums text-muted-foreground">{input.length}/2000</span>
-              {isStreaming ? (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => abortRef.current?.abort()}
-                >
-                  <CircleStop /> Dừng
-                </Button>
-              ) : (
-                <Button size="sm" onClick={() => void sendQuery(input)} disabled={sendDisabled}>
-                  <Send /> Gửi
-                </Button>
-              )}
-            </div>
-          </div>
-          <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-            Enter để gửi · Shift+Enter xuống dòng. Mỗi câu trả lời đều chịu kiểm soát hạn mức Tenant và chỉ dùng
-            tài liệu trong phạm vi ACL. File đính kèm chỉ thuộc phiên của bạn, không vào kho tri thức chung
-            và tự hết hạn.
-          </p>
-        </div>
-      </Card>
+        <ChatComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={() => void sendQuery(input)}
+          onStop={() => abortRef.current?.abort()}
+          streaming={isStreaming}
+          disabled={sendDisabled}
+          cooldownSeconds={cooldownSeconds}
+          attachments={attachments}
+          attachmentUploading={attachmentUploading}
+          onAttachClick={() => undefined}
+          onFileSelected={(file) => void uploadAttachment(file)}
+          onRemoveAttachment={(id) => void removeAttachment(id)}
+        />
+      </div>
 
       <DocumentDetailDialog
         open={Boolean(target)}

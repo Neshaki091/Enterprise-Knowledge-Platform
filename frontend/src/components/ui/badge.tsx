@@ -7,14 +7,14 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary/10 text-primary",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
-        outline: "border-border text-foreground/70",
-        success: "border-transparent bg-emerald-100 text-emerald-700",
-        warning: "border-transparent bg-amber-100 text-amber-800",
-        destructive: "border-transparent bg-red-100 text-red-700",
-        info: "border-transparent bg-sky-100 text-sky-700",
-        violet: "border-transparent bg-violet-100 text-violet-700",
+        default: "border-primary/25 bg-primary/10 text-primary",
+        secondary: "border-hairline bg-secondary text-secondary-foreground",
+        outline: "border-border bg-transparent text-foreground/75",
+        success: "border-success/25 bg-success/10 text-success",
+        warning: "border-warning/25 bg-warning/10 text-warning",
+        destructive: "border-danger/25 bg-danger/10 text-danger",
+        info: "border-info/25 bg-info/10 text-info",
+        violet: "border-brand2/25 bg-brand2/10 text-brand2",
       },
     },
     defaultVariants: { variant: "default" },
@@ -23,10 +23,18 @@ const badgeVariants = cva(
 
 export interface BadgeProps
   extends React.HTMLAttributes<HTMLSpanElement>,
-    VariantProps<typeof badgeVariants> {}
+    VariantProps<typeof badgeVariants> {
+  /** Chấm trạng thái phía trước nhãn. */
+  dot?: boolean;
+}
 
-function Badge({ className, variant, ...props }: BadgeProps) {
-  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
+function Badge({ className, variant, dot, children, ...props }: BadgeProps) {
+  return (
+    <span className={cn(badgeVariants({ variant }), className)} {...props}>
+      {dot ? <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" /> : null}
+      {children}
+    </span>
+  );
 }
 
 export { Badge, badgeVariants };

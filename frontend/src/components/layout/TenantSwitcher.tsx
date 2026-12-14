@@ -71,7 +71,7 @@ export function TenantSwitcher() {
         aria-expanded={open}
         className="flex h-9 items-center gap-2 rounded-lg border bg-card px-2.5 text-left shadow-sm transition-colors hover:bg-accent"
       >
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-50 text-indigo-600">
+        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-primary">
           <Building2 className="h-3.5 w-3.5" />
         </div>
         <div className="hidden min-w-0 sm:block">
@@ -127,7 +127,7 @@ export function TenantSwitcher() {
                     {switchingId === membership.tenant_id ? (
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     ) : isActive ? (
-                      <Check className="h-4 w-4 text-emerald-600" />
+                      <Check className="h-4 w-4 text-success" />
                     ) : !membership.is_active ? (
                       <Badge variant="destructive">Khóa</Badge>
                     ) : null}

@@ -60,7 +60,7 @@ export function QuotaMeters({ quota }: { quota: LiveQuotaStatus }) {
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Gauge className="h-4 w-4 text-indigo-500" /> Hạn ngạch Token Bucket
+            <Gauge className="h-4 w-4 text-primary" /> Hạn ngạch Token Bucket
           </CardTitle>
           <CardDescription>Cửa sổ trượt 60 giây chạy in-memory trong tiến trình FastAPI, không Redis.</CardDescription>
         </div>
@@ -116,7 +116,7 @@ export function RealtimeMetricsCard({ metrics }: { metrics: Record<string, unkno
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Timer className="h-4 w-4 text-sky-500" /> Hiệu năng thời gian thực
+            <Timer className="h-4 w-4 text-info" /> Hiệu năng thời gian thực
           </CardTitle>
           <CardDescription>Đo từ ring buffer 250 sự kiện gần nhất; P95 phản ánh đuôi độ trễ.</CardDescription>
         </div>
@@ -171,7 +171,7 @@ export function StorageSplitCard({ storage }: { storage: TenantStorageBreakdown 
     <Card>
       <CardHeader className="space-y-1">
         <CardTitle className="flex items-center gap-1.5">
-          <HardDrive className="h-4 w-4 text-emerald-500" /> Lưu trữ thật: PostgreSQL vs FAISS
+          <HardDrive className="h-4 w-4 text-success" /> Lưu trữ thật: PostgreSQL vs FAISS
         </CardTitle>
         <CardDescription>
           File gốc không được giữ lại; cột &quot;Tệp đã tải&quot; chỉ là tổng dung lượng lúc nạp (Zero Raw Storage).
@@ -180,22 +180,22 @@ export function StorageSplitCard({ storage }: { storage: TenantStorageBreakdown 
       <CardContent className="space-y-4">
         <div className="flex h-3 overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full bg-indigo-500 transition-all"
+            className="h-full bg-primary/100 transition-all"
             style={{ width: `${dbPercent}%` }}
             title={`PostgreSQL text: ${formatBytes(dbBytes)}`}
           />
           <div
-            className="h-full bg-emerald-500 transition-all"
+            className="h-full bg-success/100 transition-all"
             style={{ width: `${faissPercent}%` }}
             title={`FAISS index: ${formatBytes(faissBytes)}`}
           />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-indigo-500" /> PostgreSQL text: {formatBytes(dbBytes)}
+            <span className="h-2 w-2 rounded-full bg-primary/100" /> PostgreSQL text: {formatBytes(dbBytes)}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" /> FAISS mmap: {formatBytes(faissBytes)}
+            <span className="h-2 w-2 rounded-full bg-success/100" /> FAISS mmap: {formatBytes(faissBytes)}
           </span>
           <span>Tổng cộng: {formatBytes(dbBytes + faissBytes)}</span>
         </div>
@@ -239,7 +239,7 @@ export function ModelLimitsCards({ limits }: { limits: Record<string, unknown> }
       <Card>
         <CardHeader className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Sparkles className="h-4 w-4 text-violet-500" /> Model sinh câu trả lời (LLM)
+            <Sparkles className="h-4 w-4 text-brand2" /> Model sinh câu trả lời (LLM)
           </CardTitle>
           <CardDescription>Khóa API chỉ hiển thị dạng che; không bao giờ trả về secret đầy đủ.</CardDescription>
         </CardHeader>
@@ -277,7 +277,7 @@ export function ModelLimitsCards({ limits }: { limits: Record<string, unknown> }
       <Card>
         <CardHeader className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Boxes className="h-4 w-4 text-sky-500" /> Model nhúng vector (Embedding)
+            <Boxes className="h-4 w-4 text-info" /> Model nhúng vector (Embedding)
           </CardTitle>
           <CardDescription>Vector 786 chiều gắn trực tiếp vào FAISS IndexIDMap2 theo Tenant.</CardDescription>
         </CardHeader>
@@ -319,21 +319,21 @@ export function StorageArchitectureNote() {
   return (
     <div className="grid gap-4 text-xs text-muted-foreground md:grid-cols-3">
       <div className="flex gap-2.5 rounded-lg border bg-card p-4">
-        <Database className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+        <Database className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
         <div className="space-y-0.5">
           <p className="font-semibold text-foreground">PostgreSQL 16 + RLS</p>
           <p className="leading-relaxed">Raw text và chunks lưu trong một CSDL duy nhất, cô lập bằng Row-Level Security.</p>
         </div>
       </div>
       <div className="flex gap-2.5 rounded-lg border bg-card p-4">
-        <Layers3 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+        <Layers3 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
         <div className="space-y-0.5">
           <p className="font-semibold text-foreground">FAISS mmap theo Tenant</p>
           <p className="leading-relaxed">Một index 786 chiều / doanh nghiệp, mở bằng IO_FLAG_MMAP để tiết kiệm RAM.</p>
         </div>
       </div>
       <div className="flex gap-2.5 rounded-lg border bg-card p-4">
-        <ServerCog className="mt-0.5 h-4 w-4 shrink-0 text-sky-500" />
+        <ServerCog className="mt-0.5 h-4 w-4 shrink-0 text-info" />
         <div className="space-y-0.5">
           <p className="font-semibold text-foreground">1 worker · 1.0 GB RAM</p>
           <p className="leading-relaxed">Token bucket, ring buffer và SSE chạy in-process; không Redis/Celery/MinIO.</p>
@@ -346,7 +346,7 @@ export function StorageArchitectureNote() {
 /** Cảnh báo SEC-026 dùng chung cho 2 bảng audit logs. */
 export function Sec026Notice({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+    <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs text-foreground/80">
       <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="space-y-0.5 leading-relaxed">
         <p className="font-semibold">Nguyên tắc SEC-026</p>

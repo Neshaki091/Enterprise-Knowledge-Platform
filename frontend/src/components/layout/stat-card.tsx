@@ -12,29 +12,40 @@ interface StatCardProps {
 }
 
 const toneClasses: Record<NonNullable<StatCardProps["tone"]>, string> = {
-  indigo: "bg-indigo-50 text-indigo-600",
-  emerald: "bg-emerald-50 text-emerald-600",
-  sky: "bg-sky-50 text-sky-600",
-  amber: "bg-amber-50 text-amber-600",
-  violet: "bg-violet-50 text-violet-600",
-  slate: "bg-slate-100 text-slate-600",
+  indigo: "bg-primary/10 text-primary",
+  emerald: "bg-success/10 text-success",
+  sky: "bg-info/10 text-info",
+  amber: "bg-warning/10 text-warning",
+  violet: "bg-brand2/10 text-brand2",
+  slate: "bg-muted text-muted-foreground",
 };
 
 export function StatCard({ label, value, hint, icon: Icon, tone = "indigo", className }: StatCardProps) {
   return (
-    <div className={cn("rounded-xl border bg-card p-5 shadow-card", className)}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-          <p className="text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
+    <div
+      className={cn(
+        "group relative overflow-hidden rounded-xl border border-hairline bg-card p-5 shadow-card transition-colors hover:border-primary/25",
+        className,
+      )}
+    >
+      <div
+        className="pointer-events-none absolute -right-10 -top-12 h-28 w-28 rounded-full bg-primary/10 opacity-0 blur-2xl transition-opacity duration-300 group-hover:opacity-100"
+        aria-hidden="true"
+      />
+      <div className="relative flex items-start justify-between gap-3">
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            {label}
+          </p>
+          <p className="numeric text-2xl font-semibold tracking-tight">{value}</p>
         </div>
         {Icon ? (
           <div className={cn("flex h-9 w-9 items-center justify-center rounded-lg", toneClasses[tone])}>
-            <Icon className="h-4 w-4" />
+            <Icon className="h-4 w-4" aria-hidden="true" />
           </div>
         ) : null}
       </div>
-      {hint ? <p className="mt-2 text-xs text-muted-foreground">{hint}</p> : null}
+      {hint ? <p className="relative mt-2 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }

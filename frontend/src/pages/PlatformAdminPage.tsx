@@ -82,9 +82,9 @@ function LiveBadge({ status }: { status: LiveStatus }) {
 }
 
 function quotaTone(percent: number): string {
-  if (percent >= 90) return "text-red-600";
-  if (percent >= 70) return "text-amber-600";
-  return "text-emerald-600";
+  if (percent >= 90) return "text-danger";
+  if (percent >= 70) return "text-warning";
+  return "text-success";
 }
 
 interface PlatformStorageCardProps {
@@ -115,7 +115,7 @@ function PlatformStorageCard({ summary, measuredAt }: PlatformStorageCardProps) 
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-1.5">
-            <Database className="h-4 w-4 text-indigo-500" /> Dung lượng toàn nền tảng: PostgreSQL vs FAISS
+            <Database className="h-4 w-4 text-primary" /> Dung lượng toàn nền tảng: PostgreSQL vs FAISS
           </CardTitle>
           <CardDescription>
             Tổng hợp siêu dữ liệu từ mọi Tenant. Nội dung raw text không được đọc hay hiển thị (SEC-026).
@@ -126,22 +126,22 @@ function PlatformStorageCard({ summary, measuredAt }: PlatformStorageCardProps) 
       <CardContent className="space-y-4">
         <div className="flex h-3 overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full bg-indigo-500 transition-all"
+            className="h-full bg-primary/100 transition-all"
             style={{ width: `${dbPercent}%` }}
             title={`PostgreSQL text: ${formatBytes(dbBytes)}`}
           />
           <div
-            className="h-full bg-emerald-500 transition-all"
+            className="h-full bg-success/100 transition-all"
             style={{ width: `${100 - dbPercent}%` }}
             title={`FAISS index: ${formatBytes(faissBytes)}`}
           />
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-indigo-500" /> PostgreSQL text: {formatBytes(dbBytes)}
+            <span className="h-2 w-2 rounded-full bg-primary/100" /> PostgreSQL text: {formatBytes(dbBytes)}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" /> FAISS mmap: {formatBytes(faissBytes)}
+            <span className="h-2 w-2 rounded-full bg-success/100" /> FAISS mmap: {formatBytes(faissBytes)}
           </span>
           <span>Tổng cộng: {formatBytes(dbBytes + faissBytes)}</span>
         </div>
@@ -299,7 +299,7 @@ export function PlatformAdminPage() {
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <CardTitle className="flex items-center gap-1.5">
-              <ScrollText className="h-4 w-4 text-slate-500" /> Hạn ngạch & lưu trữ từng doanh nghiệp
+              <ScrollText className="h-4 w-4 text-muted-foreground/70" /> Hạn ngạch & lưu trữ từng doanh nghiệp
             </CardTitle>
             <CardDescription>Số liệu đo trực tiếp từ DB, file FAISS trên đĩa và Token Bucket in-memory của từng Tenant.</CardDescription>
           </div>

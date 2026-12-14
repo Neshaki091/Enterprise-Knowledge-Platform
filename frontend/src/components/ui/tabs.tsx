@@ -33,7 +33,10 @@ function TabsList({ className, ...props }: React.HTMLAttributes<HTMLDivElement>)
   return (
     <div
       role="tablist"
-      className={cn("inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground", className)}
+      className={cn(
+        "inline-flex h-10 items-center gap-1 rounded-lg border border-hairline bg-muted/60 p-1 text-muted-foreground",
+        className,
+      )}
       {...props}
     />
   );
@@ -53,9 +56,11 @@ function TabsTrigger({ value, className, children, ...props }: TabsTriggerProps)
       aria-selected={active}
       onClick={() => context.onValueChange(value)}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-all",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        active ? "bg-card text-foreground shadow-sm" : "hover:text-foreground",
+        "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-all duration-150 ease-out",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+        active
+          ? "bg-elevated text-foreground shadow-sm"
+          : "hover:bg-accent/60 hover:text-foreground",
         className,
       )}
       {...props}

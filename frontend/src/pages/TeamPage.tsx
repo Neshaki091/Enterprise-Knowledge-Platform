@@ -166,7 +166,7 @@ export function TeamPage() {
                     className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2.5"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-sky-50 text-sky-600">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-info/10 text-info">
                         <Building className="h-4 w-4" />
                       </div>
                       <div>
@@ -228,7 +228,7 @@ export function TeamPage() {
                     <TableRow key={member.membership_id}>
                       <TableCell className="pl-5">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">
                             {initialsOf(member.full_name || member.email)}
                           </div>
                           <div className="min-w-0">
