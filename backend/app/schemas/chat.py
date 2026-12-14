@@ -42,14 +42,6 @@ class ChatQueryRequest(BaseModel):
     max_steps: Optional[int] = Field(None, ge=1, le=5, description="Giới hạn số vòng lặp Agent nếu chạy chế độ nhiều vòng")
     mcp_servers: List[AdHocMCPServerLink] = Field(default_factory=list, description="Link MCP Server ngoài gắn trực tiếp")
     mcp_server_ids: List[uuid.UUID] = Field(default_factory=list, description="ID link MCP Server ngoài đã lưu")
-    google_workspace_mode: Literal["auto", "on", "off"] = Field(
-        default="auto",
-        description="'auto': tự nhận diện ý định Google; 'on': luôn bật Google tools nếu đã OAuth; 'off': tắt.",
-    )
-    ephemeral_privacy: bool = Field(
-        default=False,
-        description="Không lưu lượt hội thoại này vào PostgreSQL chat_turns.",
-    )
 
     @field_validator("query")
     @classmethod

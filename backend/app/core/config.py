@@ -114,43 +114,11 @@ class Settings(BaseSettings):
                 seen.append(name)
         return seen or ["gemini-3.5-flash-lite"]
 
-    # AI Agent Loop & MCP Client (GitHub MCP + Database MCP + Google Workspace MCP)
+    # AI Agent Loop & MCP Client (GitHub MCP + Database MCP)
     AGENT_MAX_STEPS: int = Field(default=5, ge=1, le=5)
     AGENT_MAX_TOOL_CALLS_PER_STEP: int = Field(default=3, ge=1, le=3)
     AGENT_TOOL_TIMEOUT_SEC: float = Field(default=15.0, ge=1.0, le=30.0)
     GITHUB_MCP_DEFAULT_URL: Optional[str] = None
-
-    # Google Workspace OAuth2 (Platform Default; Tenant Admin có thể cấu hình Client nội bộ riêng)
-    GOOGLE_OAUTH_CLIENT_ID: Optional[str] = None
-    GOOGLE_OAUTH_CLIENT_SECRET: Optional[str] = None
-    GOOGLE_OAUTH_REDIRECT_URI: Optional[str] = None
-    GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS: str = ""
-    GOOGLE_OAUTH_STATE_TTL_SECONDS: int = Field(default=600, ge=60, le=1800)
-
-    @property
-    def google_oauth_redirect_whitelist(self) -> List[str]:
-        """Danh sách Redirect URI hợp lệ để chống Open Redirect trong luồng OAuth2."""
-        urls: List[str] = []
-        if self.GOOGLE_OAUTH_REDIRECT_URI and self.GOOGLE_OAUTH_REDIRECT_URI.strip():
-            urls.append(self.GOOGLE_OAUTH_REDIRECT_URI.strip())
-        for raw in (self.GOOGLE_OAUTH_ALLOWED_REDIRECT_URIS or "").split(","):
-            val = raw.strip()
-            if val and val not in urls:
-                urls.append(val)
-        for origin in self.cors_origins:
-            if origin != "*":
-                candidate = f"{origin.rstrip('/')}/oauth/google/callback"
-                if candidate not in urls:
-                    urls.append(candidate)
-        if self.ENVIRONMENT.lower() not in {"production", "prod"}:
-            for local_uri in (
-                "http://localhost:5173/oauth/google/callback",
-                "http://localhost:3000/oauth/google/callback",
-                "http://127.0.0.1:5173/oauth/google/callback",
-            ):
-                if local_uri not in urls:
-                    urls.append(local_uri)
-        return urls
 
     @property
     def effective_llm_api_key(self) -> Optional[str]:

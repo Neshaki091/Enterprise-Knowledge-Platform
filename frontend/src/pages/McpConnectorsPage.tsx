@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -11,7 +11,6 @@ import {
   KeyRound,
   Link2,
   Play,
-  Plug,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -19,7 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { agentApi, integrationsApi, mcpApi } from "@/lib/api";
+import { agentApi, mcpApi } from "@/lib/api";
 import { describeApiError } from "@/lib/api-client";
 import { formatDateTime } from "@/lib/utils";
 import type {
@@ -101,31 +100,10 @@ export function McpConnectorsPage() {
   const [extMcpDesc, setExtMcpDesc] = useState("");
   const [probeResult, setProbeResult] = useState<ExternalMCPProbeResponse | null>(null);
 
-  // Cấu hình Google Workspace Admin theo Tenant
-  const [gwEnabled, setGwEnabled] = useState(true);
-  const [gwAllowWrite, setGwAllowWrite] = useState(true);
-  const [gwAllowedDomain, setGwAllowedDomain] = useState("");
-  const [gwClientId, setGwClientId] = useState("");
-  const [gwClientSecret, setGwClientSecret] = useState("");
-
   const connectorsQuery = useQuery({
     queryKey: ["mcp", "external-dbs"],
     queryFn: mcpApi.listExternalDbs,
   });
-
-  const tenantGoogleQuery = useQuery({
-    queryKey: ["integrations", "tenant-google-config"],
-    queryFn: integrationsApi.getTenantGoogleConfig,
-  });
-
-  useEffect(() => {
-    const cfg = tenantGoogleQuery.data;
-    if (!cfg) return;
-    setGwEnabled(cfg.is_enabled);
-    setGwAllowWrite(cfg.allow_write_tools);
-    setGwAllowedDomain(cfg.allowed_domain ?? "");
-    setGwClientId(cfg.client_id ?? "");
-  }, [tenantGoogleQuery.data]);
 
   const mcpServersQuery = useQuery({
     queryKey: ["agent", "mcp-servers"],
@@ -258,17 +236,6 @@ export function McpConnectorsPage() {
       }
     },
     onError: (err) => toast.error(describeApiError(err, "Lỗi ping MCP Server")),
-  });
-
-  const saveTenantGoogleMutation = useMutation({
-    mutationFn: integrationsApi.updateTenantGoogleConfig,
-    onSuccess: async () => {
-      toast.success("Đã cập nhật cấu hình Google Workspace cho doanh nghiệp");
-      setGwClientSecret("");
-      await queryClient.invalidateQueries({ queryKey: ["integrations", "tenant-google-config"] });
-      await queryClient.invalidateQueries({ queryKey: ["integrations", "google-status"] });
-    },
-    onError: (err) => toast.error(describeApiError(err, "Không thể lưu cấu hình Google Tenant")),
   });
 
   const connectors = connectorsQuery.data ?? [];
@@ -405,7 +372,6 @@ export function McpConnectorsPage() {
         <TabsList>
           <TabsTrigger value="connectors">Kết nối DB riêng ({connectors.length})</TabsTrigger>
           <TabsTrigger value="external-links">Link MCP Ngoài ({mcpServers.length})</TabsTrigger>
-          <TabsTrigger value="google-admin">Google Workspace (Admin)</TabsTrigger>
           <TabsTrigger value="mcp">Cổng MCP & Truy vấn thử</TabsTrigger>
         </TabsList>
 
@@ -888,144 +854,6 @@ export function McpConnectorsPage() {
               </CardContent>
             </Card>
           </div>
-        </TabsContent>
-
-        <TabsContent value="google-admin">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Plug className="h-4 w-4 text-indigo-600" />
-                Chính sách Google Workspace & OAuth Client riêng của Doanh nghiệp
-              </CardTitle>
-              <CardDescription>
-                Quản trị viên chỉ điều chỉnh chính sách ở cấp doanh nghiệp (bật/tắt, khóa Read-Only, giới hạn
-                domain hoặc gắn Google OAuth App Internal). Hệ thống KHÔNG cho phép Admin xem danh sách email hay
-                dữ liệu Google cá nhân của nhân viên.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {tenantGoogleQuery.data ? (
-                <div className="flex flex-wrap gap-2 text-xs">
-                  <Badge variant={tenantGoogleQuery.data.platform_oauth_configured ? "success" : "warning"}>
-                    Platform OAuth: {tenantGoogleQuery.data.platform_oauth_configured ? "Đã cấu hình (.env)" : "Chưa cấu hình"}
-                  </Badge>
-                  <Badge variant={tenantGoogleQuery.data.has_custom_oauth_client ? "info" : "outline"}>
-                    Enterprise Custom App: {tenantGoogleQuery.data.has_custom_oauth_client ? "Đang dùng Client riêng" : "Dùng mặc định Platform"}
-                  </Badge>
-                </div>
-              ) : null}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 accent-indigo-600"
-                    checked={gwEnabled}
-                    onChange={(e) => setGwEnabled(e.target.checked)}
-                  />
-                  <span>
-                    <span className="block font-semibold">Bật Google Workspace MCP cho nhân viên</span>
-                    <span className="text-muted-foreground">
-                      Tắt để tạm ngưng mọi kết nối Google Workspace trong doanh nghiệp này.
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4 accent-indigo-600"
-                    checked={gwAllowWrite}
-                    onChange={(e) => setGwAllowWrite(e.target.checked)}
-                  />
-                  <span>
-                    <span className="block font-semibold">Cho phép thao tác Ghi (có xác nhận HITL)</span>
-                    <span className="text-muted-foreground">
-                      Bỏ chọn để khóa toàn công ty ở chế độ Chỉ Đọc (Read-Only) cho Docs/Sheets/Calendar/Gmail.
-                    </span>
-                  </span>
-                </label>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="gw-domain">Giới hạn Domain Google Workspace (tùy chọn)</Label>
-                  <Input
-                    id="gw-domain"
-                    placeholder="VD: congty.com (trống = cho phép @gmail.com)"
-                    value={gwAllowedDomain}
-                    onChange={(e) => setGwAllowedDomain(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="gw-client-id">Custom OAuth Client ID (tùy chọn)</Label>
-                  <Input
-                    id="gw-client-id"
-                    placeholder="Để trống để dùng Platform OAuth App"
-                    value={gwClientId}
-                    onChange={(e) => setGwClientId(e.target.value)}
-                    className="font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="gw-client-secret">
-                    Custom OAuth Client Secret{" "}
-                    {tenantGoogleQuery.data?.client_secret_masked
-                      ? `(${tenantGoogleQuery.data.client_secret_masked})`
-                      : ""}
-                  </Label>
-                  <Input
-                    id="gw-client-secret"
-                    type="password"
-                    placeholder="Nhập secret mới nếu muốn thay đổi"
-                    value={gwClientSecret}
-                    onChange={(e) => setGwClientSecret(e.target.value)}
-                    className="font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saveTenantGoogleMutation.isPending}
-                  onClick={() =>
-                    saveTenantGoogleMutation.mutate({
-                      is_enabled: gwEnabled,
-                      allow_write_tools: gwAllowWrite,
-                      allowed_domain: gwAllowedDomain.trim() || null,
-                      client_id: gwClientId.trim() || null,
-                      client_secret: gwClientSecret.trim() || null,
-                      clear_custom_client: false,
-                    })
-                  }
-                >
-                  {saveTenantGoogleMutation.isPending ? <Spinner /> : <ShieldCheck />} Lưu chính sách Google
-                </Button>
-                {tenantGoogleQuery.data?.has_custom_oauth_client ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={saveTenantGoogleMutation.isPending}
-                    onClick={() => {
-                      setGwClientId("");
-                      setGwClientSecret("");
-                      saveTenantGoogleMutation.mutate({
-                        is_enabled: gwEnabled,
-                        allow_write_tools: gwAllowWrite,
-                        allowed_domain: gwAllowedDomain.trim() || null,
-                        clear_custom_client: true,
-                      });
-                    }}
-                  >
-                    <Eraser /> Gỡ Client riêng (dùng Platform)
-                  </Button>
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
         </TabsContent>
       </Tabs>
 

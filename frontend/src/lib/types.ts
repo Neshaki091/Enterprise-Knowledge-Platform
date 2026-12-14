@@ -203,7 +203,6 @@ export interface ChatFeedbackResponse {
 
 export type ChatMode = "hybrid" | "real" | "retrieval_only";
 export type ChatEffort = "fast" | "high";
-export type GoogleWorkspaceMode = "auto" | "on" | "off";
 
 export interface ChatQueryRequest {
   query: string;
@@ -215,8 +214,6 @@ export interface ChatQueryRequest {
   max_steps?: number;
   mcp_servers?: AdHocMCPServerLink[];
   mcp_server_ids?: string[];
-  google_workspace_mode?: GoogleWorkspaceMode;
-  ephemeral_privacy?: boolean;
   /** ID phiên do client giữ để nạp lại lịch sử và session memory. */
   session_id?: string;
 }
@@ -251,7 +248,6 @@ export interface ChatHistoryTurn {
   output_tokens: number;
   compression_savings_percent: number;
   has_attachment?: boolean;
-  is_private_context?: boolean;
   session_memory?: string | null;
   feedback_rating: "THUMBS_UP" | "THUMBS_DOWN" | null;
   created_at: string;
@@ -503,15 +499,6 @@ export interface AgentLoopState {
   tool_calls?: Array<{ server: string; name: string; arguments: Record<string, unknown> }>;
 }
 
-export interface PendingWriteApproval {
-  server: string;
-  tool_name: string;
-  arguments: Record<string, unknown>;
-  args_sha256: string;
-  summary: string;
-  account_hint?: string | null;
-}
-
 export interface AgentQueryRequest {
   query: string;
   mode?: "mock" | "real" | "hybrid";
@@ -520,8 +507,6 @@ export interface AgentQueryRequest {
   mcp_servers?: AdHocMCPServerLink[];
   mcp_server_ids?: string[];
   github_repo?: string | null;
-  google_workspace_mode?: GoogleWorkspaceMode;
-  ephemeral_privacy?: boolean;
 }
 
 export interface AgentDoneEvent {
@@ -529,87 +514,4 @@ export interface AgentDoneEvent {
   steps_executed: number;
   tokens_used: number;
   answer: string;
-  session_id?: string;
-  pending_approval?: PendingWriteApproval | null;
-  used_google_mcp?: boolean;
-}
-
-export interface AgentWriteApprovalRequest {
-  server: string;
-  tool_name: string;
-  arguments?: Record<string, unknown> | null;
-  expires_minutes?: number;
-}
-
-export interface AgentWriteApprovalResponse {
-  approval_token: string;
-  server: string;
-  tool_name: string;
-  expires_minutes: number;
-}
-
-export interface AgentExecuteApprovedToolRequest {
-  server: string;
-  tool_name: string;
-  arguments: Record<string, unknown>;
-  write_approval_token: string;
-  session_id?: string | null;
-  ephemeral_privacy?: boolean;
-}
-
-export interface AgentExecuteApprovedToolResponse {
-  ok: boolean;
-  server: string;
-  tool_name: string;
-  raw_text: string;
-  observation: string;
-  result_data: Record<string, unknown>;
-}
-
-export interface GoogleOAuthStartResponse {
-  authorize_url: string;
-  state: string;
-  expires_in_seconds: number;
-  oauth_source: string;
-}
-
-export interface GoogleConnectionStatusResponse {
-  connected: boolean;
-  google_email: string | null;
-  google_name: string | null;
-  granted_scopes: string[];
-  oauth_source: string | null;
-  tenant_enabled: boolean;
-  tenant_allow_write: boolean;
-  allowed_domain: string | null;
-  platform_oauth_configured: boolean;
-  tenant_oauth_configured: boolean;
-  token_expires_at: string | null;
-  last_error: string | null;
-}
-
-export interface GoogleDisconnectResponse {
-  disconnected: boolean;
-  revoked_remote: boolean;
-}
-
-export interface TenantGoogleOAuthConfigUpdate {
-  is_enabled: boolean;
-  allow_write_tools: boolean;
-  allowed_domain?: string | null;
-  client_id?: string | null;
-  client_secret?: string | null;
-  clear_custom_client?: boolean;
-}
-
-export interface TenantGoogleOAuthConfigResponse {
-  tenant_id: string;
-  is_enabled: boolean;
-  allow_write_tools: boolean;
-  allowed_domain: string | null;
-  has_custom_oauth_client: boolean;
-  client_id: string | null;
-  client_secret_masked: string | null;
-  platform_oauth_configured: boolean;
-  updated_at: string | null;
 }

@@ -4,34 +4,28 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Bot,
-  CheckCircle2,
   CircleStop,
-  ExternalLink,
   FileText,
   Layers,
   Link2,
-  Lock,
   MessageSquareText,
   Paperclip,
-  Plug,
   Plus,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
   Timer,
   Undo2,
   X,
-  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/features/auth/auth-context";
-import { agentApi, chatApi, departmentApi, integrationsApi, systemApi } from "@/lib/api";
+import { agentApi, chatApi, departmentApi, systemApi } from "@/lib/api";
 import { ApiError, describeApiError, streamChat } from "@/lib/api-client";
 import { formatNumber } from "@/lib/utils";
 import type {
@@ -44,12 +38,8 @@ import type {
   ChatMode,
   ChatStreamDone,
   CompressionStats,
-  GoogleWorkspaceMode,
-  PendingWriteApproval,
   SearchResultItem,
 } from "@/lib/types";
-import { GOOGLE_OAUTH_CHANNEL } from "./GoogleOAuthCallbackPage";
-import { launchGoogleOAuthPopup } from "./IntegrationsPage";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/layout/page-header";
 import { Alert } from "@/components/feedback/alert";
@@ -84,11 +74,6 @@ interface ConversationEntry {
   feedback?: FeedbackRating;
   startedAt?: number;
   firstTokenMs?: number | null;
-  pendingApproval?: PendingWriteApproval | null;
-  approvalStatus?: "pending" | "executing" | "approved" | "rejected" | "error";
-  approvalResultText?: string;
-  approvalResultUrl?: string;
-  approvalError?: string;
 }
 
 interface CitationTarget {
@@ -276,7 +261,6 @@ function StreamingDots({ label }: { label: string }) {
 /** Trang RAG Streaming Chat: chunks/citations hiển thị trước, token chảy sau, feedback và trích dẫn mở đúng đoạn. */
 export function ChatPage() {
   const { me, isAdmin } = useAuth();
-  const queryClient = useQueryClient();
   const [entries, setEntries] = useState<ConversationEntry[]>([]);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<ChatMode>("hybrid");
@@ -294,9 +278,6 @@ export function ChatPage() {
 
   // Độ sâu tra cứu hợp nhất: 'fast' (ít vòng lặp / 1 bước RAG) vs 'high' (Agent Loop nhiều vòng)
   const [effort, setEffort] = useState<ChatEffort>("fast");
-  const [googleMode, setGoogleMode] = useState<GoogleWorkspaceMode>("auto");
-  const [ephemeralPrivacy, setEphemeralPrivacy] = useState(false);
-  const [googleConnecting, setGoogleConnecting] = useState(false);
   const [showMcpPanel, setShowMcpPanel] = useState(false);
   const [adhocLinks, setAdhocLinks] = useState<AdHocMCPServerLink[]>([]);
   const [selectedSavedServerIds, setSelectedSavedServerIds] = useState<string[]>([]);
@@ -314,12 +295,7 @@ export function ChatPage() {
     queryKey: ["agent", "mcp-servers"],
     queryFn: agentApi.listMcpServers,
   });
-  const googleStatusQuery = useQuery({
-    queryKey: ["integrations", "google-status"],
-    queryFn: integrationsApi.googleStatus,
-  });
   const savedMcpServers = mcpServersQuery.data ?? [];
-  const googleStatus = googleStatusQuery.data;
   const healthQuery = useQuery({
     queryKey: ["system", "health"],
     queryFn: systemApi.health,
@@ -418,15 +394,6 @@ export function ChatPage() {
     };
   }, [sessionId]);
 
-  useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
-    const ch = new BroadcastChannel(GOOGLE_OAUTH_CHANNEL);
-    ch.onmessage = () => {
-      void queryClient.invalidateQueries({ queryKey: ["integrations", "google-status"] });
-    };
-    return () => ch.close();
-  }, [queryClient]);
-
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
@@ -506,77 +473,6 @@ export function ChatPage() {
     }
   };
 
-  const connectGoogleFromChat = async (): Promise<void> => {
-    if (googleConnecting) return;
-    setGoogleConnecting(true);
-    try {
-      await launchGoogleOAuthPopup(
-        () => queryClient.invalidateQueries({ queryKey: ["integrations", "google-status"] }),
-        "/chat",
-      );
-    } catch (error) {
-      toast.error(describeApiError(error, "Không thể mở kết nối Google OAuth."));
-    } finally {
-      setGoogleConnecting(false);
-    }
-  };
-
-  const handleApproveWrite = async (entryId: string, approval: PendingWriteApproval): Promise<void> => {
-    updateEntry(entryId, (entry) => ({
-      ...entry,
-      approvalStatus: "executing",
-      approvalError: undefined,
-    }));
-    try {
-      const issued = await agentApi.approveWrite({
-        server: approval.server,
-        tool_name: approval.tool_name,
-        arguments: approval.arguments,
-      });
-      const executed = await agentApi.executeApprovedTool({
-        server: approval.server,
-        tool_name: approval.tool_name,
-        arguments: approval.arguments,
-        write_approval_token: issued.approval_token,
-        session_id: sessionId,
-        ephemeral_privacy: ephemeralPrivacy,
-      });
-      const resultUrl =
-        typeof executed.result_data?.url === "string" && executed.result_data.url
-          ? executed.result_data.url
-          : undefined;
-      updateEntry(entryId, (entry) => ({
-        ...entry,
-        approvalStatus: executed.ok ? "approved" : "error",
-        approvalResultText: executed.raw_text,
-        approvalResultUrl: resultUrl,
-        approvalError: executed.ok ? undefined : executed.raw_text,
-      }));
-      if (executed.ok) {
-        toast.success("Đã thực thi thao tác Google Workspace theo xác nhận HITL.");
-      } else {
-        toast.error(executed.raw_text || "Thực thi thao tác thất bại.");
-      }
-    } catch (error) {
-      const errMsg = describeApiError(error, "Không thể duyệt hoặc thực thi thao tác ghi.");
-      updateEntry(entryId, (entry) => ({
-        ...entry,
-        approvalStatus: "error",
-        approvalError: errMsg,
-      }));
-      toast.error(errMsg);
-    }
-  };
-
-  const handleRejectWrite = (entryId: string): void => {
-    updateEntry(entryId, (entry) => ({
-      ...entry,
-      approvalStatus: "rejected",
-      approvalResultText: "Bạn đã từ chối thực thi thao tác này.",
-    }));
-    toast.info("Đã hủy thao tác ghi theo yêu cầu của bạn.");
-  };
-
   const sendQuery = async (rawQuery: string): Promise<void> => {
     const trimmed = rawQuery.trim();
     if (trimmed.length < 2 || trimmed.length > 2000) return;
@@ -618,8 +514,6 @@ export function ChatPage() {
           effort,
           mcp_servers: adhocLinks,
           mcp_server_ids: selectedSavedServerIds,
-          google_workspace_mode: googleMode,
-          ephemeral_privacy: ephemeralPrivacy,
           session_id: activeSessionId,
         },
         {
@@ -633,13 +527,6 @@ export function ChatPage() {
             updateEntry(assistantId, (entry) => ({
               ...entry,
               agentSteps: [...(entry.agentSteps ?? []), stepState],
-            }));
-          },
-          onApprovalRequired: (approval) => {
-            updateEntry(assistantId, (entry) => ({
-              ...entry,
-              pendingApproval: approval,
-              approvalStatus: "pending",
             }));
           },
           onToken: (token) => {
@@ -659,16 +546,9 @@ export function ChatPage() {
             updateEntry(assistantId, (entry) => ({ ...entry, done, status: "done" }));
           },
           onAgentDone: (done) => {
-            if (done.session_id && done.session_id !== activeSessionId) {
-              setSessionId(done.session_id);
-              persistSession(done.session_id);
-            }
             updateEntry(assistantId, (entry) => ({
               ...entry,
               content: entry.content || done.answer,
-              pendingApproval: entry.pendingApproval ?? done.pending_approval ?? null,
-              approvalStatus:
-                entry.approvalStatus ?? (done.pending_approval ? "pending" : undefined),
               status: "done",
             }));
           },
@@ -916,60 +796,6 @@ export function ChatPage() {
             >
               <Link2 className="h-3.5 w-3.5" /> Link MCP ({adhocLinks.length + selectedSavedServerIds.length})
             </Button>
-            {googleStatus?.tenant_enabled === false ? (
-              <Badge variant="outline" title="Quản trị viên Tenant đã tạm tắt Google Workspace">
-                <Lock className="mr-1 h-3 w-3" /> Google đã tắt
-              </Badge>
-            ) : googleStatus?.connected ? (
-              <div className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-xs">
-                <Plug className="h-3.5 w-3.5 text-emerald-600" />
-                <span
-                  className="max-w-[130px] truncate font-medium text-emerald-700 dark:text-emerald-300"
-                  title={`Đã kết nối Google: ${googleStatus.google_email ?? ""}`}
-                >
-                  {googleStatus.google_email}
-                </span>
-                <select
-                  aria-label="Chế độ kích hoạt Google Workspace"
-                  disabled={isStreaming}
-                  value={googleMode}
-                  onChange={(e) => setGoogleMode(e.target.value as GoogleWorkspaceMode)}
-                  className="rounded bg-transparent px-1 py-0.5 text-[11px] font-medium focus:outline-none"
-                >
-                  <option value="auto">Auto</option>
-                  <option value="on">Luôn bật</option>
-                  <option value="off">Tắt</option>
-                </select>
-              </div>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={
-                  isStreaming ||
-                  googleConnecting ||
-                  !(googleStatus?.platform_oauth_configured || googleStatus?.tenant_oauth_configured)
-                }
-                onClick={() => void connectGoogleFromChat()}
-                title="Kết nối Google cá nhân (Docs, Sheets, Calendar, Gmail). Admin không xem được dữ liệu riêng của bạn."
-              >
-                {googleConnecting ? <Spinner className="h-3.5 w-3.5" /> : <Plug className="h-3.5 w-3.5" />} Kết nối Google
-              </Button>
-            )}
-            <label
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-[11px] font-medium"
-              title="Không lưu câu hỏi và câu trả lời lượt này vào PostgreSQL (chỉ giữ trên tab hiện tại)"
-            >
-              <input
-                type="checkbox"
-                className="h-3.5 w-3.5 accent-indigo-600"
-                checked={ephemeralPrivacy}
-                disabled={isStreaming}
-                onChange={(e) => setEphemeralPrivacy(e.target.checked)}
-              />
-              <Lock className="h-3 w-3 text-muted-foreground" /> Riêng tư
-            </label>
             {providerBadge}
           </div>
         </div>
@@ -1227,84 +1053,6 @@ export function ChatPage() {
                         <Alert variant="info" title="Đã dừng phản hồi" className="mt-3">
                           Bạn đã dừng luồng stream. Phần nội dung đã nhận vẫn được giữ nguyên.
                         </Alert>
-                      ) : null}
-
-                      {entry.pendingApproval ? (
-                        <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs dark:border-amber-800 dark:bg-amber-950/30">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
-                              <ShieldAlert className="h-4 w-4 text-amber-600" />
-                              Xác nhận thực thi thao tác Ghi (Human-in-the-Loop)
-                            </p>
-                            <Badge variant="outline" className="font-mono text-[10px]">
-                              {entry.pendingApproval.server}:{entry.pendingApproval.tool_name}
-                            </Badge>
-                          </div>
-                          <p className="mt-1.5 font-medium text-foreground">{entry.pendingApproval.summary}</p>
-                          {entry.pendingApproval.account_hint ? (
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              Tài khoản đích: <span className="font-medium">{entry.pendingApproval.account_hint}</span>
-                            </p>
-                          ) : null}
-                          <pre className="mt-2 max-h-36 overflow-auto rounded border bg-background/80 p-2 font-mono text-[10px] text-muted-foreground">
-                            {JSON.stringify(entry.pendingApproval.arguments, null, 2)}
-                          </pre>
-
-                          {entry.approvalStatus === "approved" ? (
-                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
-                              <span className="flex items-center gap-1.5 font-medium">
-                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                                {entry.approvalResultText || "Đã thực thi thành công."}
-                              </span>
-                              {entry.approvalResultUrl ? (
-                                <a
-                                  href={entry.approvalResultUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 font-semibold underline"
-                                >
-                                  Mở trên Google <ExternalLink className="h-3 w-3" />
-                                </a>
-                              ) : null}
-                            </div>
-                          ) : entry.approvalStatus === "rejected" ? (
-                            <p className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                              <XCircle className="h-3.5 w-3.5" /> {entry.approvalResultText}
-                            </p>
-                          ) : (
-                            <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2">
-                              {entry.approvalError ? (
-                                <span className="mr-auto text-[11px] font-medium text-red-600">
-                                  {entry.approvalError}
-                                </span>
-                              ) : null}
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={entry.approvalStatus === "executing"}
-                                onClick={() => handleRejectWrite(entry.id)}
-                              >
-                                Từ chối
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={entry.approvalStatus === "executing"}
-                                onClick={() =>
-                                  void handleApproveWrite(entry.id, entry.pendingApproval as PendingWriteApproval)
-                                }
-                              >
-                                {entry.approvalStatus === "executing" ? (
-                                  <Spinner className="h-3.5 w-3.5" />
-                                ) : (
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                )}{" "}
-                                Xác nhận thực thi
-                              </Button>
-                            </div>
-                          )}
-                        </div>
                       ) : null}
                     </div>
 

@@ -60,10 +60,9 @@ class ChatTurn(Base, UUIDMixin, TimestampMixin):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     compression_savings_percent: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
-    # Lượt chat có dùng tài liệu đính kèm riêng hoặc tích hợp cá nhân (Google Workspace):
-    # loại khỏi export RAGAS của admin để dữ liệu private không bị lộ sang dataset dùng chung.
+    # Lượt chat có dùng tài liệu đính kèm riêng của user: loại khỏi export RAGAS của admin
+    # để nội dung private không bị đẩy sang dataset dùng chung.
     has_attachment: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    is_private_context: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Session memory sau lượt này, do chính LLM trả về trong cùng một call.
     # Lượt kế tiếp đọc bản mới nhất; rollback xoá lượt cuối sẽ tự quay về bản trước.

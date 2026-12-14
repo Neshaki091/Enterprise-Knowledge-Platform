@@ -41,7 +41,6 @@ from app.services.chat_service import ChatService
 from app.services.streaming_service import StreamingChatService
 from app.services.chat_history_service import ChatHistoryService
 from app.services.chat_attachment_service import ChatAttachmentService
-from app.services.google_oauth_service import GoogleOAuthService
 from app.services.prompt_service import PromptService
 from app.services.telemetry_service import TelemetryService
 
@@ -61,22 +60,16 @@ async def _persist_agent_turn(
     tokens_used: int,
     latency_ms: float,
     llm_context: Optional[str] = None,
-    used_google_mcp: bool = False,
-    ephemeral_privacy: bool = False,
 ) -> None:
-    """Lưu lượt hội thoại Agent Loop vào `chat_turns` (Privacy Shield cho lượt dùng Google cá nhân)."""
-    if ephemeral_privacy or not settings.CHAT_HISTORY_ENABLED or not (answer or "").strip():
+    """Lưu lượt hội thoại Agent Loop vào `chat_turns` (tách session ngắn trên PostgreSQL sau khi đã đóng pool)."""
+    if not settings.CHAT_HISTORY_ENABLED or not (answer or "").strip():
         return
 
     is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
-    new_memory = (
-        ""
-        if used_google_mcp
-        else PromptService.build_fallback_memory(
-            query,
-            answer,
-            settings.CHAT_SESSION_MEMORY_TOKENS,
-        )
+    new_memory = PromptService.build_fallback_memory(
+        query,
+        answer,
+        settings.CHAT_SESSION_MEMORY_TOKENS,
     )
     model_label = settings.llm_model_candidates[0] if mode in ("real", "hybrid") else mode
 
@@ -91,7 +84,7 @@ async def _persist_agent_turn(
             contexts=[],
             citations=[],
             chunk_ids=[],
-            llm_context=None if used_google_mcp else llm_context,
+            llm_context=llm_context,
             model_name=model_label,
             mode=f"agent_{effort}",
             latency_ms=latency_ms,
@@ -101,7 +94,6 @@ async def _persist_agent_turn(
             compression_savings_percent=0.0,
             session_memory=new_memory,
             has_attachment=False,
-            is_private_context=bool(used_google_mcp),
         )
         await target_db.commit()
 
@@ -141,17 +133,10 @@ async def query_knowledge_base(
     - `fast` (không gắn link MCP ngoài): RAG 1 bước (1 RPM) + Hybrid Search + ContextFilter 3 tầng + SessionMemory.
     - `fast` (có gắn link MCP ngoài) hoặc `high`: ReAct Agent Loop (`<= 2` hoặc `<= 5` bước) kết hợp MCP links & Database MCP.
     """
-    route_google = await GoogleOAuthService.should_route_to_google_agent(
-        db,
-        context,
-        query=request.query,
-        google_workspace_mode=request.google_workspace_mode,
-    )
     use_agent = (
         request.effort == "high"
         or bool(request.mcp_servers)
         or bool(request.mcp_server_ids)
-        or route_google
     )
     if not use_agent:
         return await ChatService.process_query(db, context, request)
@@ -167,8 +152,6 @@ async def query_knowledge_base(
             max_steps=request.max_steps,
             mcp_servers=request.mcp_servers,
             mcp_server_ids=request.mcp_server_ids,
-            google_workspace_mode=request.google_workspace_mode,
-            ephemeral_privacy=request.ephemeral_privacy,
         )
         agent_res = await AgentOrchestrator.run(request=agent_req, db=db, context=context)
         last_obs = next(
@@ -186,8 +169,6 @@ async def query_knowledge_base(
             tokens_used=agent_res.tokens_used,
             latency_ms=(time.perf_counter() - started) * 1000.0,
             llm_context=last_obs,
-            used_google_mcp=agent_res.used_google_mcp,
-            ephemeral_privacy=request.ephemeral_privacy,
         )
         return ChatQueryResponse(
             answer=agent_res.answer,
@@ -201,8 +182,6 @@ async def query_knowledge_base(
                 "effort": request.effort,
                 "steps_executed": agent_res.steps_executed,
                 "agent_status": agent_res.status,
-                "pending_approval": agent_res.pending_approval,
-                "used_google_mcp": agent_res.used_google_mcp,
                 "trace": [s.model_dump(mode="json") for s in agent_res.trace],
             },
             mode=f"agent_{request.effort}",
@@ -226,17 +205,10 @@ async def stream_chat_endpoint(
     - `fast` + không gắn MCP ngoài: 1-step deterministic RAG (`1 RPM`, `chunks` -> `citations` -> `token*` -> `done`).
     - `high` hoặc có gắn MCP ngoài: Agent Loop (`agent_step` -> `tool_call` -> `tool_result` -> `token` -> `done`).
     """
-    route_google = await GoogleOAuthService.should_route_to_google_agent(
-        db,
-        context,
-        query=request.query,
-        google_workspace_mode=request.google_workspace_mode,
-    )
     use_agent = (
         request.effort == "high"
         or bool(request.mcp_servers)
         or bool(request.mcp_server_ids)
-        or route_google
     )
     if not use_agent:
         reserved_tokens = await StreamingChatService.reserve_quota(db, context, request)
@@ -270,8 +242,6 @@ async def stream_chat_endpoint(
                 max_steps=request.max_steps,
                 mcp_servers=request.mcp_servers,
                 mcp_server_ids=request.mcp_server_ids,
-                google_workspace_mode=request.google_workspace_mode,
-                ephemeral_privacy=request.ephemeral_privacy,
             )
             async for evt in AgentOrchestrator.run_stream(
                 request=agent_req,
@@ -285,7 +255,6 @@ async def stream_chat_endpoint(
                     last_obs = evt_data["pretask_result"]
                 if event_name == "done" and isinstance(evt_data, dict):
                     evt_data["session_id"] = str(session_uuid)
-                    used_google = bool(evt_data.get("used_google_mcp", False))
                     await _persist_agent_turn(
                         db=db,
                         context=context,
@@ -297,8 +266,6 @@ async def stream_chat_endpoint(
                         tokens_used=int(evt_data.get("tokens_used") or 0),
                         latency_ms=(time.perf_counter() - started) * 1000.0,
                         llm_context=last_obs,
-                        used_google_mcp=used_google,
-                        ephemeral_privacy=request.ephemeral_privacy,
                     )
                 payload = json.dumps(evt_data, ensure_ascii=False)
                 yield f"event: {event_name}\ndata: {payload}\n\n"

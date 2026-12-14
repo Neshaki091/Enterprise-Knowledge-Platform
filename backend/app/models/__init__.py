@@ -12,7 +12,6 @@ from app.models.chat_attachment import ChatAttachment, ChatAttachmentChunk
 from app.models.telemetry import TelemetryLog
 from app.models.external_db import ExternalDBConnector
 from app.models.external_mcp_server import ExternalMCPServer
-from app.models.google_integration import TenantGoogleOAuthConfig, UserGoogleConnection
 
 __all__ = [
     "Base",
@@ -33,6 +32,4 @@ __all__ = [
     "TelemetryLog",
     "ExternalDBConnector",
     "ExternalMCPServer",
-    "TenantGoogleOAuthConfig",
-    "UserGoogleConnection",
 ]
