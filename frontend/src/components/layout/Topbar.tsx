@@ -109,56 +109,58 @@ export function Topbar({ onOpenSidebar, onToggleCollapse, collapsed }: TopbarPro
         <Kbd className="ml-auto hidden shrink-0 sm:inline-flex">{IS_MAC ? "⌘K" : "Ctrl K"}</Kbd>
       </button>
 
-      <HealthIndicator />
-      <ThemeToggle className="hidden sm:inline-flex" />
-      <TenantSwitcher />
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <HealthIndicator />
+        <ThemeToggle className="hidden sm:inline-flex" />
+        <TenantSwitcher />
 
-      <Popover
-        align="end"
-        contentClassName="w-64"
-        trigger={({ open, toggle, id }) => (
-          <button
-            type="button"
-            onClick={toggle}
-            className="rounded-full ring-2 ring-hairline transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-controls={id}
-            aria-label="Mở menu người dùng"
-          >
-            <Avatar name={me?.email} />
-          </button>
-        )}
-      >
-        {({ close }) => (
-          <div>
-            <div className="border-b border-hairline px-4 py-3">
-              <p className="truncate text-xs font-medium">{me?.email}</p>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">
-                {roleLabel(me?.role)} ·{" "}
-                {me?.is_superuser ? "Platform Super-Admin" : "Tenant Workspace"}
-              </p>
-            </div>
-            <div className="p-1.5">
-              <div className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] text-muted-foreground">
-                <ServerCog className="h-3.5 w-3.5" aria-hidden="true" />
-                Tenant: {me?.tenant_id.slice(0, 8)}…
+        <Popover
+          align="end"
+          contentClassName="w-64"
+          trigger={({ open, toggle, id }) => (
+            <button
+              type="button"
+              onClick={toggle}
+              className="rounded-full ring-2 ring-hairline transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              aria-haspopup="menu"
+              aria-expanded={open}
+              aria-controls={id}
+              aria-label="Mở menu người dùng"
+            >
+              <Avatar name={me?.email} />
+            </button>
+          )}
+        >
+          {({ close }) => (
+            <div>
+              <div className="border-b border-hairline px-4 py-3">
+                <p className="truncate text-xs font-medium">{me?.email}</p>
+                <p className="mt-0.5 text-[10px] text-muted-foreground">
+                  {roleLabel(me?.role)} ·{" "}
+                  {me?.is_superuser ? "Platform Super-Admin" : "Tenant Workspace"}
+                </p>
               </div>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  close();
-                  void logout();
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-danger transition-colors hover:bg-danger/10"
-              >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" /> Đăng xuất khỏi phiên này
-              </button>
+              <div className="p-1.5">
+                <div className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[11px] text-muted-foreground">
+                  <ServerCog className="h-3.5 w-3.5" aria-hidden="true" />
+                  Tenant: {me?.tenant_id.slice(0, 8)}…
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    void logout();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-danger transition-colors hover:bg-danger/10"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" /> Đăng xuất khỏi phiên này
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-      </Popover>
+          )}
+        </Popover>
+      </div>
     </header>
   );
 }
