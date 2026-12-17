@@ -18,7 +18,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.orchestrator import AgentOrchestrator
-from app.api.v1.endpoints.agent import _acquire_agent_slot, _release_agent_slot
+from app.core.concurrency import InflightSlot, agent_gate, chat_gate, wrap_stream_with_slot
 from app.core import rls
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, get_db
@@ -117,6 +117,27 @@ async def _persist_agent_turn(
             logger.warning("Không thể lưu lịch sử Agent Loop: %s", exc)
 
 
+def _is_agent_request(request: ChatQueryRequest) -> bool:
+    """Xác định lượt chat cần chuyển sang Agent Loop thay vì RAG 1 bước."""
+    return (
+        request.effort == "high"
+        or bool(request.mcp_servers)
+        or bool(request.mcp_server_ids)
+    )
+
+
+async def _acquire_chat_or_agent_slot(
+    request: ChatQueryRequest,
+) -> AsyncGenerator[InflightSlot, None]:
+    """Chiếm slot đồng thời TRƯỚC `get_current_tenant_context` và `get_db` để tránh cạn pool khi 60 VU."""
+    gate = agent_gate if _is_agent_request(request) else chat_gate
+    slot = await gate.acquire()
+    try:
+        yield slot
+    finally:
+        await slot.release_if_unhanded()
+
+
 @router.post(
     "/query",
     response_model=ChatQueryResponse,
@@ -125,6 +146,7 @@ async def _persist_agent_turn(
 )
 async def query_knowledge_base(
     request: ChatQueryRequest,
+    _slot: InflightSlot = Depends(_acquire_chat_or_agent_slot),
     context: TenantContext = Depends(get_current_tenant_context),
     db: AsyncSession = Depends(get_db)
 ):
@@ -133,61 +155,53 @@ async def query_knowledge_base(
     - `fast` (không gắn link MCP ngoài): RAG 1 bước (1 RPM) + Hybrid Search + ContextFilter 3 tầng + SessionMemory.
     - `fast` (có gắn link MCP ngoài) hoặc `high`: ReAct Agent Loop (`<= 2` hoặc `<= 5` bước) kết hợp MCP links & Database MCP.
     """
-    use_agent = (
-        request.effort == "high"
-        or bool(request.mcp_servers)
-        or bool(request.mcp_server_ids)
-    )
+    use_agent = _is_agent_request(request)
     if not use_agent:
         return await ChatService.process_query(db, context, request)
 
-    await _acquire_agent_slot()
     started = time.perf_counter()
     session_uuid = request.session_id or uuid.uuid4()
-    try:
-        agent_req = AgentQueryRequest(
-            query=request.query,
-            mode="hybrid" if request.mode == "retrieval_only" else request.mode,
-            effort=request.effort,
-            max_steps=request.max_steps,
-            mcp_servers=request.mcp_servers,
-            mcp_server_ids=request.mcp_server_ids,
-        )
-        agent_res = await AgentOrchestrator.run(request=agent_req, db=db, context=context)
-        last_obs = next(
-            (s.pretask_result for s in reversed(agent_res.trace) if s.pretask_result),
-            None,
-        )
-        await _persist_agent_turn(
-            db=db,
-            context=context,
-            session_id=session_uuid,
-            query=request.query,
-            answer=agent_res.answer,
-            effort=request.effort,
-            mode=agent_req.mode,
-            tokens_used=agent_res.tokens_used,
-            latency_ms=(time.perf_counter() - started) * 1000.0,
-            llm_context=last_obs,
-        )
-        return ChatQueryResponse(
-            answer=agent_res.answer,
-            query=request.query,
-            session_id=session_uuid,
-            retrieved_chunks=[],
-            citations=[],
-            attachment_sources=[],
-            tokens_used=agent_res.tokens_used,
-            compression_stats={
-                "effort": request.effort,
-                "steps_executed": agent_res.steps_executed,
-                "agent_status": agent_res.status,
-                "trace": [s.model_dump(mode="json") for s in agent_res.trace],
-            },
-            mode=f"agent_{request.effort}",
-        )
-    finally:
-        await _release_agent_slot()
+    agent_req = AgentQueryRequest(
+        query=request.query,
+        mode="hybrid" if request.mode == "retrieval_only" else request.mode,
+        effort=request.effort,
+        max_steps=request.max_steps,
+        mcp_servers=request.mcp_servers,
+        mcp_server_ids=request.mcp_server_ids,
+    )
+    agent_res = await AgentOrchestrator.run(request=agent_req, db=db, context=context)
+    last_obs = next(
+        (s.pretask_result for s in reversed(agent_res.trace) if s.pretask_result),
+        None,
+    )
+    await _persist_agent_turn(
+        db=db,
+        context=context,
+        session_id=session_uuid,
+        query=request.query,
+        answer=agent_res.answer,
+        effort=request.effort,
+        mode=agent_req.mode,
+        tokens_used=agent_res.tokens_used,
+        latency_ms=(time.perf_counter() - started) * 1000.0,
+        llm_context=last_obs,
+    )
+    return ChatQueryResponse(
+        answer=agent_res.answer,
+        query=request.query,
+        session_id=session_uuid,
+        retrieved_chunks=[],
+        citations=[],
+        attachment_sources=[],
+        tokens_used=agent_res.tokens_used,
+        compression_stats={
+            "effort": request.effort,
+            "steps_executed": agent_res.steps_executed,
+            "agent_status": agent_res.status,
+            "trace": [s.model_dump(mode="json") for s in agent_res.trace],
+        },
+        mode=f"agent_{request.effort}",
+    )
 
 
 @router.post(
@@ -197,6 +211,7 @@ async def query_knowledge_base(
 async def stream_chat_endpoint(
     raw_request: Request,
     request: ChatQueryRequest,
+    slot: InflightSlot = Depends(_acquire_chat_or_agent_slot),
     context: TenantContext = Depends(get_current_tenant_context),
     db: AsyncSession = Depends(get_db)
 ):
@@ -205,11 +220,7 @@ async def stream_chat_endpoint(
     - `fast` + không gắn MCP ngoài: 1-step deterministic RAG (`1 RPM`, `chunks` -> `citations` -> `token*` -> `done`).
     - `high` hoặc có gắn MCP ngoài: Agent Loop (`agent_step` -> `tool_call` -> `tool_result` -> `token` -> `done`).
     """
-    use_agent = (
-        request.effort == "high"
-        or bool(request.mcp_servers)
-        or bool(request.mcp_server_ids)
-    )
+    use_agent = _is_agent_request(request)
     if not use_agent:
         reserved_tokens = await StreamingChatService.reserve_quota(db, context, request)
         generator = StreamingChatService.stream_response(
@@ -218,8 +229,9 @@ async def stream_chat_endpoint(
             request,
             reserved_tokens=reserved_tokens,
         )
+        slot.handoff()
         return StreamingResponse(
-            generator,
+            wrap_stream_with_slot(generator, slot),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -228,7 +240,6 @@ async def stream_chat_endpoint(
             }
         )
 
-    await _acquire_agent_slot()
     started = time.perf_counter()
     session_uuid = request.session_id or uuid.uuid4()
 
@@ -275,11 +286,10 @@ async def stream_chat_endpoint(
                 ensure_ascii=False,
             )
             yield f"event: error\ndata: {err_payload}\n\n"
-        finally:
-            await _release_agent_slot()
 
+    slot.handoff()
     return StreamingResponse(
-        agent_event_generator(),
+        wrap_stream_with_slot(agent_event_generator(), slot),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

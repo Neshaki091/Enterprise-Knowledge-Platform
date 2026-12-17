@@ -207,6 +207,9 @@ class StreamingChatService:
 
         # 2. Tìm kiếm lai thật (FAISS mmap + PostgreSQL FTS + RRF) trong phạm vi ACL
         # + tài liệu đính kèm private của chính user/session, dùng chung query embedding.
+        # Trả DB connection trước khi gọi Embedding API để tránh giữ slot pool khi tải cao.
+        if session_bind is not None and session_bind.dialect.name == "postgresql":
+            await db.close()
         query_vector = await EmbeddingService.get_embedding(
             request.query, task_type="RETRIEVAL_QUERY"
         )

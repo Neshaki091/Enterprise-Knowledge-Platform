@@ -11,7 +11,6 @@ API Endpoints cho AI Agent Loop & Kết nối Link MCP Server ngoài:
 - POST   /api/v1/agent/stream                : Stream SSE (`agent_step`, `tool_call`, `tool_result`, `token`, `done`).
 """
 
-import asyncio
 import json
 import uuid
 from typing import List, Optional
@@ -21,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.mcp_client import MCPClient
 from app.agent.orchestrator import AgentOrchestrator
+from app.core.concurrency import InflightSlot, agent_gate, wrap_stream_with_slot
 from app.core.context import TenantContext, get_current_tenant_context
 from app.core.database import get_db
 from app.schemas.agent import (
@@ -37,28 +37,7 @@ from app.services.external_mcp_service import ExternalMCPService
 
 router = APIRouter()
 
-_MAX_INFLIGHT_AGENTS: int = 8
-_inflight_agents: int = 0
-_inflight_lock = asyncio.Lock()
-
-
-async def _acquire_agent_slot() -> None:
-    """Chặn quá tải đồng thời trên worker duy nhất (trả nhanh 429 thay vì làm nghẽn hệ thống)."""
-    global _inflight_agents
-    async with _inflight_lock:
-        if _inflight_agents >= _MAX_INFLIGHT_AGENTS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="AI Agent đang xử lý tối đa luồng đồng thời. Vui lòng thử lại sau giây lát.",
-                headers={"Retry-After": "2"},
-            )
-        _inflight_agents += 1
-
-
-async def _release_agent_slot() -> None:
-    global _inflight_agents
-    async with _inflight_lock:
-        _inflight_agents = max(0, _inflight_agents - 1)
+_agent_slot_dep = agent_gate.dependency()
 
 
 def _require_tenant_admin(context: TenantContext) -> None:
@@ -184,6 +163,7 @@ async def approve_write_tool(
     "/query",
     response_model=AgentQueryResponse,
     summary="Chạy AI Agent Loop đa nguồn qua các link MCP do user gắn",
+    dependencies=[Depends(_agent_slot_dep)],
 )
 async def agent_query(
     request: AgentQueryRequest,
@@ -191,11 +171,7 @@ async def agent_query(
     db: AsyncSession = Depends(get_db),
 ) -> AgentQueryResponse:
     """Thực thi AI Agent Loop có giới hạn bước và trả về kết quả kèm toàn bộ trace."""
-    await _acquire_agent_slot()
-    try:
-        return await AgentOrchestrator.run(request=request, db=db, context=context)
-    finally:
-        await _release_agent_slot()
+    return await AgentOrchestrator.run(request=request, db=db, context=context)
 
 
 @router.post(
@@ -205,11 +181,11 @@ async def agent_query(
 async def agent_stream(
     raw_request: Request,
     request: AgentQueryRequest,
+    slot: InflightSlot = Depends(_agent_slot_dep),
     context: TenantContext = Depends(get_current_tenant_context),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """Stream SSE các sự kiện Agent Loop theo thời gian thực."""
-    await _acquire_agent_slot()
 
     async def event_generator():
         try:
@@ -228,11 +204,10 @@ async def agent_stream(
                 ensure_ascii=False,
             )
             yield f"event: error\ndata: {err_payload}\n\n"
-        finally:
-            await _release_agent_slot()
 
+    slot.handoff()
     return StreamingResponse(
-        event_generator(),
+        wrap_stream_with_slot(event_generator(), slot),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

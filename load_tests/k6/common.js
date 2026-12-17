@@ -31,7 +31,7 @@ const QUERIES = [
   "Không tìm thấy thông tin về quy trình mua sắm?",
 ];
 
-let session = null;
+const sessionsByEmail = new Map();
 
 function postJson(path, payload, extraHeaders) {
   return http.post(`${BASE_URL}${path}`, JSON.stringify(payload), {
@@ -45,7 +45,10 @@ function postJson(path, payload, extraHeaders) {
 
 function authHeaders(current) {
   if (current && current.user && current.expiresAt <= Date.now() + 60_000) {
-    ensureSession(current.user);
+    const refreshed = ensureSession(current.user);
+    current.accessToken = refreshed.accessToken;
+    current.refreshToken = refreshed.refreshToken;
+    current.expiresAt = refreshed.expiresAt;
   }
   return { Authorization: `Bearer ${current.accessToken}` };
 }
@@ -65,6 +68,15 @@ export function pickEmployee() {
   return pick(EMPLOYEES);
 }
 
+/** Ghim mỗi VU cố định với một employee để không spam Bcrypt login ở mỗi vòng lặp. */
+export function pickEmployeeForVu() {
+  if (!EMPLOYEES.length) {
+    fail("Config không có employee. Chạy seed_test_data.py trước.");
+  }
+  const index = Math.max(0, (__VU - 1) % EMPLOYEES.length);
+  return EMPLOYEES[index];
+}
+
 export function pickOwner() {
   if (!OWNER) {
     fail("Config không có owner. Chạy seed_test_data.py trước.");
@@ -73,15 +85,30 @@ export function pickOwner() {
 }
 
 function loginUser(user) {
-  const response = http.post(
-    `${BASE_URL}/api/v1/auth/login`,
-    JSON.stringify({ email: user.email, password: user.password }),
-    {
-      headers: { "Content-Type": "application/json" },
-      tags: { endpoint: "auth_login" },
-    },
-  );
-  if (response.status !== 200) {
+  let response = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    response = http.post(
+      `${BASE_URL}/api/v1/auth/login`,
+      JSON.stringify({ email: user.email, password: user.password }),
+      {
+        headers: { "Content-Type": "application/json" },
+        tags: { endpoint: "auth_login" },
+      },
+    );
+    if (response.status === 200) {
+      break;
+    }
+    if (response.status === 429 && attempt < 2) {
+      rateLimited.add(1, { endpoint: "auth_login" });
+      const retryHeader = Number(response.headers["Retry-After"] || response.headers["retry-after"] || 1);
+      sleep(Math.min(5, Math.max(0.5, Number.isFinite(retryHeader) ? retryHeader : 1)));
+      continue;
+    }
+    if (response.status === 429) {
+      rateLimited.add(1, { endpoint: "auth_login" });
+    } else if (response.status >= 500) {
+      serverErrors.add(1, { endpoint: "auth_login" });
+    }
     fail(`Login ${user.email} thất bại: HTTP ${response.status} ${response.body}`);
   }
   const body = response.json();
@@ -95,17 +122,14 @@ function loginUser(user) {
 }
 
 export function ensureSession(user) {
-  if (
-    session &&
-    session.email === user.email &&
-    session.expiresAt > Date.now() + 60_000
-  ) {
-    return session;
+  const existing = sessionsByEmail.get(user.email);
+  if (existing && existing.expiresAt > Date.now() + 60_000) {
+    return existing;
   }
-  if (session && session.email === user.email && session.refreshToken) {
+  if (existing && existing.refreshToken) {
     const refresh = http.post(
       `${BASE_URL}/api/v1/auth/refresh`,
-      JSON.stringify({ refresh_token: session.refreshToken }),
+      JSON.stringify({ refresh_token: existing.refreshToken }),
       {
         headers: { "Content-Type": "application/json" },
         tags: { endpoint: "auth_refresh" },
@@ -113,14 +137,15 @@ export function ensureSession(user) {
     );
     if (refresh.status === 200) {
       const body = refresh.json();
-      session.accessToken = body.access_token;
-      session.refreshToken = body.refresh_token;
-      session.expiresAt = Date.now() + Number(body.expires_in_seconds || 900) * 1000;
-      return session;
+      existing.accessToken = body.access_token;
+      existing.refreshToken = body.refresh_token;
+      existing.expiresAt = Date.now() + Number(body.expires_in_seconds || 900) * 1000;
+      return existing;
     }
   }
-  session = loginUser(user);
-  return session;
+  const fresh = loginUser(user);
+  sessionsByEmail.set(user.email, fresh);
+  return fresh;
 }
 
 function recordResponse(response, endpoint) {

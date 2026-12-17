@@ -11,7 +11,7 @@
  */
 
 import { check, sleep } from "k6";
-import { pickEmployee, saturationHit, serverErrors } from "./common.js";
+import { pickEmployeeForVu, saturationHit } from "./common.js";
 
 let loggedFirst429 = false;
 
@@ -37,7 +37,7 @@ export const options = {
 };
 
 export default function () {
-  const result = saturationHit(pickEmployee());
+  const result = saturationHit(pickEmployeeForVu());
   if (!loggedFirst429 && result && result.status === 429) {
     loggedFirst429 = true;
     console.log(`First 429 observed at ${new Date().toISOString()} (VU=${__VU}, iter=${__ITER})`);

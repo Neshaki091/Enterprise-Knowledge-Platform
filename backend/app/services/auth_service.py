@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.concurrency import auth_bcrypt_limiter
 from app.core.config import settings
 from app.core.security import hash_password, verify_password, create_jwt_token, decode_jwt_token
 from app.models.tenant import Tenant
@@ -59,6 +60,12 @@ class AuthService:
         if existing_tenant.scalar_one_or_none():
             slug = f"{slug}-{uuid.uuid4().hex[:6]}"
 
+        # Giải phóng DB connection trước khi băm Bcrypt (200ms CPU) dưới tải cao.
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            await db.close()
+
+        hashed_pwd = await auth_bcrypt_limiter.run_in_thread(hash_password, data.password)
+
         # 3. Tạo Tenant mới
         new_tenant = Tenant(
             name=data.tenant_name,
@@ -72,7 +79,7 @@ class AuthService:
         # 4. Tạo User mới
         new_user = User(
             email=data.email,
-            hashed_password=await asyncio.to_thread(hash_password, data.password),
+            hashed_password=hashed_pwd,
             full_name=data.full_name,
             is_active=True,
             is_superuser=False,
@@ -110,16 +117,28 @@ class AuthService:
                 detail="Email hoặc mật khẩu không chính xác",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        # Bcrypt là CPU-bound (~200ms); chạy trong thread để không chặn event loop
-        # của worker duy nhất khi có nhiều người đăng nhập đồng thời.
-        if not await asyncio.to_thread(verify_password, data.password, user.hashed_password):
+
+        hashed_password = user.hashed_password
+        user_is_active = user.is_active
+        user_is_superuser = user.is_superuser
+        user_id = user.id
+
+        # Giữ lại thuộc tính đã load trên `user` và trả DB connection về pool ngay
+        # trước khi chạy Bcrypt trong threadpool (tránh giữ slot pool lúc 40-60 VU login).
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            db.expunge(user)
+            await db.close()
+
+        # Bcrypt là CPU-bound (~200ms); giới hạn concurrency trong threadpool để không
+        # làm nghẹt vCPU/RAM của worker duy nhất khi nhiều người đăng nhập đồng thời.
+        if not await auth_bcrypt_limiter.run_in_thread(verify_password, data.password, hashed_password):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Email hoặc mật khẩu không chính xác",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        if not user.is_active:
+        if not user_is_active:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản người dùng đã bị khóa",
@@ -129,40 +148,40 @@ class AuthService:
         if data.tenant_id:
             membership_res = await db.execute(
                 select(Membership).where(
-                    Membership.user_id == user.id,
+                    Membership.user_id == user_id,
                     Membership.tenant_id == data.tenant_id,
                     Membership.is_active.is_(True)
                 )
             )
             membership = membership_res.scalar_one_or_none()
-            if not membership and not user.is_superuser:
+            if not membership and not user_is_superuser:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Bạn không có quyền truy cập vào Tenant này",
                 )
             tenant_id = data.tenant_id
-            role = "SUPER_ADMIN" if user.is_superuser else membership.role
+            role = "SUPER_ADMIN" if user_is_superuser else membership.role
         else:
             first_membership_res = await db.execute(
                 select(Membership)
                 .join(Tenant, Membership.tenant_id == Tenant.id)
                 .where(
-                    Membership.user_id == user.id,
+                    Membership.user_id == user_id,
                     Membership.is_active.is_(True),
                     Tenant.is_active.is_(True),
                 )
             )
             membership = first_membership_res.scalars().first()
-            if not membership and not user.is_superuser:
+            if not membership and not user_is_superuser:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Người dùng chưa thuộc Tenant nào đang hoạt động (hoặc Tenant đã bị tạm khóa)",
                 )
             tenant_id = membership.tenant_id if membership else uuid.uuid4()
-            role = "SUPER_ADMIN" if user.is_superuser else membership.role
+            role = "SUPER_ADMIN" if user_is_superuser else membership.role
 
         # 3. Kiểm tra trạng thái hoạt động của Tenant mục tiêu (trừ Super-Admin)
-        if not user.is_superuser:
+        if not user_is_superuser:
             tenant_obj = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
             if not tenant_obj or not tenant_obj.is_active:
                 raise HTTPException(

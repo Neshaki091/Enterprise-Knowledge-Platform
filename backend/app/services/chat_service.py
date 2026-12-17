@@ -50,6 +50,7 @@ class ChatService:
         """Thực thi trọn vẹn quy trình RAG."""
         started = time.perf_counter()
         tenant_str = str(context.tenant_id)
+        is_postgres = db.bind is not None and db.bind.dialect.name == "postgresql"
 
         # 0. Xác thực phạm vi phòng ban (Department ACL)
         allowed_departments = ensure_department_allowed(context, request.department_id)
@@ -131,7 +132,9 @@ class ChatService:
             )
 
         # 2. TÌM KIẾM LAI (Hybrid Search RRF) + tài liệu đính kèm của chính user/session.
-        # Embedding câu hỏi được tính một lần và dùng chung cho cả hai nguồn.
+        # Trả DB connection về pool trước khi gọi Embedding API qua mạng.
+        if is_postgres:
+            await db.close()
         query_vector = await EmbeddingService.get_embedding(
             request.query, task_type="RETRIEVAL_QUERY"
         )
@@ -213,6 +216,9 @@ class ChatService:
         ]
 
         # 4. SUY LUẬN TỪ GEMINI 3.5 FLASH LITE (Grounded LLM Generation)
+        # Trả DB connection về pool trước khi gọi LLM qua mạng (5-30s) để tránh giữ IDLE IN TRANSACTION.
+        if is_postgres:
+            await db.close()
         try:
             raw_answer, tokens_used = await LLMService.generate_answer(
                 query=request.query,

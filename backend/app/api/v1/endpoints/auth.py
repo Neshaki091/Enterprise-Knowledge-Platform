@@ -8,6 +8,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.concurrency import auth_login_gate
 from app.core.database import get_db
 from app.core.context import get_current_tenant_context, TenantContext, security_scheme
 from app.core.login_guard import login_guard
@@ -30,7 +31,8 @@ router = APIRouter()
     "/register",
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Đăng ký tài khoản người dùng và khởi tạo Tenant"
+    summary="Đăng ký tài khoản người dùng và khởi tạo Tenant",
+    dependencies=[Depends(auth_login_gate.dependency())],
 )
 async def register(
     data: UserRegisterRequest,
@@ -50,7 +52,8 @@ async def register(
     "/login",
     response_model=TokenResponse,
     status_code=status.HTTP_200_OK,
-    summary="Đăng nhập xác thực và nhận cặp Access/Refresh Token"
+    summary="Đăng nhập xác thực và nhận cặp Access/Refresh Token",
+    dependencies=[Depends(auth_login_gate.dependency())],
 )
 async def login(
     data: UserLoginRequest,

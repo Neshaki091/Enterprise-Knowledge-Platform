@@ -7,7 +7,7 @@
  */
 
 import { check, sleep } from "k6";
-import { pickEmployee, saturationHit, serverErrors } from "./common.js";
+import { pickEmployeeForVu, saturationHit } from "./common.js";
 
 export const options = {
   scenarios: {
@@ -29,7 +29,7 @@ export const options = {
 };
 
 export default function () {
-  const result = saturationHit(pickEmployee());
+  const result = saturationHit(pickEmployeeForVu());
   check(result, {
     "spike not 5xx": (res) => res.status < 500,
     "spike status expected": (res) => [200, 429].includes(res.status),

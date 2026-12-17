@@ -5,6 +5,31 @@ Nguồn chuẩn của version backend là `backend/app/core/version.py`.
 
 ---
 
+## 3.1.3 — 2026-12-17
+
+**Trạng thái:** đã code + `pytest` (`106 passed`) + kiểm thử `k6` ESM syntax & `study_guide_web` Playwright Chromium (nâng từ `3.1.2` lên `3.1.3`).
+
+### Vá triệt để lỗi cạn Connection Pool, bão Bcrypt Login & Backpressure 60 VU (`k6 saturation.js`)
+
+- **Bối cảnh sự cố (từ log `k6 saturation.js` ngày `2026-12-15` UTC ở đỉnh 60 VUs):**
+  - Vượt ngưỡng `server_errors < 10` với `88` lỗi `5xx` (`search`: `80`, `chat`: `8`), cộng thêm `3` lỗi `login` (`2` HTTP `500` và `1` Nginx `502 Bad Gateway`), độ trễ `p(95) = 38.96s`, `max = 56.99s`.
+  - **3 nguyên nhân gốc phát hiện trong mã nguồn:**
+    1. **Bão Bcrypt Login ngay từ `k6`:** `load_tests/k6/saturation.js` và `spike.js` gọi `pickEmployee()` ngẫu nhiên ở mỗi iteration (`sleep(0.2)`), trong khi `load_tests/k6/common.js` chỉ lưu 1 biến `session` đơn -> miss cache ~90% và gọi lại `POST /api/v1/auth/login` (Bcrypt `rounds=12`) liên tục dưới 60 VUs.
+    2. **Giữ `AsyncSession` qua CPU nặng & I/O mạng:** `AuthService.authenticate()` và `AuthService.register()` giữ DB connection suốt lúc chạy `verify_password`/`hash_password` (Bcrypt ~200ms+ CPU); `ChatService.process_query()` giữ `db` qua `EmbeddingService.get_embedding()` và `LLMService.generate_answer()`; `StreamingChatService.stream_response()` giữ `db` qua `EmbeddingService.get_embedding()`.
+    3. **Thứ tự `Depends` của FastAPI:** `search.py`, `agent.py` và `chat.py` kiểm tra `_MAX_INFLIGHT_*` bên trong thân hàm **SAU** khi FastAPI đã chạy `Depends(get_current_tenant_context)` và `Depends(get_db)`, khiến request tràn hàng đợi làm cạn `pool_size=12 + max_overflow=6` (`pool_timeout=15s`) trước khi kịp nhận `429`.
+
+- **Khắc phục kỹ thuật:**
+  - **Backend Bulkhead & CPU Limiter (`backend/app/core/concurrency.py`):** Thêm `InflightGate` (`search_gate=8`, `chat_gate=12`, `agent_gate=8`, `auth_login_gate=16`), `InflightSlot.handoff()` + `wrap_stream_with_slot()` cho `StreamingResponse`, và `CpuConcurrencyLimiter(max_concurrent=4)` (dùng `WeakKeyDictionary` theo event loop để an toàn đa loop test).
+  - **Đưa cổng `429 Retry-After: 2` lên trước `Depends(get_db)`:** Áp dụng tại `backend/app/api/v1/endpoints/auth.py` (`/login`, `/register`), `search.py` (`/hybrid`), `agent.py` (`/query`, `/stream`) và `chat.py` (`/query`, `/stream`).
+  - **Giải phóng DB Connection Pool sớm trên PostgreSQL:**
+    - `backend/app/services/auth_service.py`: dùng `db.expunge(user)` + `await db.close()` (chỉ trên dialect `postgresql`) trước khi chạy `auth_bcrypt_limiter.run_in_thread(verify_password, ...)` / `hash_password`.
+    - `backend/app/services/chat_service.py` & `streaming_service.py`: gọi `await db.close()` (PostgreSQL) trước `EmbeddingService.get_embedding()` và (trong `ChatService.process_query`) trước `LLMService.generate_answer()`.
+    - `backend/app/core/database.py`: bỏ lệnh `raise` thừa trong `get_db()`.
+  - **Load Test Scripts (`load_tests/k6/common.js`, `saturation.js`, `spike.js`):** Cache token theo `Map` `sessionsByEmail`, thêm `pickEmployeeForVu()` giữ mỗi VU cố định với 1 employee thay vì spam `/auth/login`, và xử lý retry `429` theo `Retry-After` + ghi nhận `serverErrors` nếu `login` trả `5xx`.
+  - **Kiểm thử & Version:** Thêm `backend/tests/test_backpressure_and_pool.py` (5 unit tests cho 429 trước `get_db`, streaming slot lifecycle và thứ tự `db.close()` trước Bcrypt/Embedding/LLM); nâng `APP_VERSION = "3.1.3"` trong `backend/app/core/version.py`.
+
+---
+
 ## 3.1.2 — 2026-12-14
 
 **Trạng thái:** đã code + pytest (`101` tests) + frontend build (nâng từ `3.1.1` lên `3.1.2`).
