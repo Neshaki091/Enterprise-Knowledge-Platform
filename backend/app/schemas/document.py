@@ -6,7 +6,7 @@ Pydantic Schemas phục vụ quản lý Tài liệu và các đoạn văn bản 
 import uuid
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class ChildChunkResponse(BaseModel):

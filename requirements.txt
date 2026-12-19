@@ -15,7 +15,6 @@ alembic>=1.13.1,<1.15.0
 passlib[bcrypt]>=1.7.4
 bcrypt>=4.0.0
 pyjwt[crypto]>=2.8.0
-python-jose[cryptography]>=3.3.0
 python-multipart>=0.0.9
 
 # Vector Search (FAISS mmap for CPU)

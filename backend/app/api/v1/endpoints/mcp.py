@@ -5,7 +5,7 @@ Cho phép các Agent đám mây hoặc công cụ AI tương tác qua JSON-RPC 2
 """
 
 import uuid
-from typing import Dict, Any, Optional, List
+from typing import Optional, List
 from fastapi import APIRouter, Depends, Request, status, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession

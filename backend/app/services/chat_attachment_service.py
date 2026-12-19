@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.chat_attachment import ChatAttachment, ChatAttachmentChunk
 from app.schemas.search import SearchResultItem
-from app.services.chunking_service import estimate_tokens, hierarchical_chunk
+from app.services.chunking_service import hierarchical_chunk
 from app.services.context_filter import ContextFilterPipeline
 from app.services.embedding_service import EmbeddingService
 from app.services.parsers import calculate_sha256, extract_document_content

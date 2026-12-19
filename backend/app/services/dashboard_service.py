@@ -8,7 +8,7 @@ import json
 import uuid
 import asyncio
 from datetime import datetime, timezone
-from typing import Dict, Any, FrozenSet, Optional, List, AsyncGenerator
+from typing import FrozenSet, Optional, List, AsyncGenerator
 from sqlalchemy import select, func, text, cast, LargeBinary
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access import apply_document_department_scope

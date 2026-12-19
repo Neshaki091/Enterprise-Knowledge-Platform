@@ -14,14 +14,14 @@ nhờ đó latency hybrid search = max(embedding, FTS) thay vì tổng hai giai 
 import asyncio
 import re
 import uuid
-from typing import FrozenSet, List, Dict, Any, Optional, Tuple
+from typing import FrozenSet, List, Dict, Optional, Tuple
 import numpy as np
 from fastapi import HTTPException, status
 from sqlalchemy import select, or_, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.access import apply_document_department_scope, can_read_department
-from app.models.chunk import DocumentChildChunk, DocumentParentChunk
+from app.models.chunk import DocumentChildChunk
 from app.models.document import Document
 from app.services.embedding_service import EmbeddingService
 from app.services.faiss_service import FaissService

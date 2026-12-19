@@ -67,7 +67,7 @@ Vercel Hobby  ──── API + SSE (HTTPS) ────►  <ten>.duckdns.org
 | CSDL | PostgreSQL 16 (RLS, FTS, `SKIP LOCKED` job queue) |
 | Vector | FAISS `faiss-cpu` với `IO_FLAG_MMAP`, index riêng từng tenant |
 | AI | Gemini Embedding API + Gemini 3.5 Flash Lite qua Google AI Studio (không nạp model vào RAM server) |
-| Frontend | React 19, TypeScript, Vite, TanStack Query, Tailwind CSS, Recharts |
+| Frontend | React 19, TypeScript, Vite, TanStack Query, Tailwind CSS |
 | Hạ tầng | Docker Compose, Nginx (TLS, security headers, rate limit), Let's Encrypt, DuckDNS, Vercel |
 | Kiểm thử | pytest + pytest-asyncio (SQLite in-memory), Playwright E2E, bộ endpoint test riêng |
 

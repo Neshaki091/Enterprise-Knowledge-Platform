@@ -5,7 +5,7 @@ Pydantic Schemas cho cấu hình kết nối DB riêng của doanh nghiệp và 
 
 import uuid
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import List, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 

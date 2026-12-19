@@ -9,7 +9,6 @@
 import type {
   AgentDoneEvent,
   AgentLoopState,
-  AgentQueryRequest,
   ChatCitation,
   ChatQueryRequest,
   ChatStreamDone,
@@ -332,89 +331,6 @@ export async function openSseStream(
   });
   if (!response.ok) throw await toApiError(response);
   await consumeSse(response, onEvent, signal);
-}
-
-export interface AgentStreamCallbacks {
-  onStep?: (stepState: AgentLoopState) => void;
-  onToolResult?: (result: { server: string; name: string; ok: boolean; blocked: boolean; observation: string }) => void;
-  onToken?: (text: string) => void;
-  onDone?: (done: AgentDoneEvent) => void;
-  onError?: (message: string) => void;
-}
-
-/** Đọc luồng POST /api/v1/agent/stream theo named SSE event (`agent_step`, `tool_result`, `token`, `done`). */
-export async function streamAgent(
-  payload: AgentQueryRequest,
-  callbacks: AgentStreamCallbacks,
-  signal?: AbortSignal,
-): Promise<void> {
-  const response = await fetchWithAuth("/api/v1/agent/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify(payload),
-    signal,
-  });
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) {
-    throw new ApiError(500, "Trình duyệt không hỗ trợ đọc luồng dữ liệu (ReadableStream)");
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  let buffer = "";
-
-  const handleNamedBlock = (block: string): void => {
-    const lines = block.split("\n");
-    let eventName = "message";
-    const dataLines: string[] = [];
-    for (const line of lines) {
-      if (line.startsWith("event:")) {
-        eventName = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        dataLines.push(line.slice(5).trimStart());
-      }
-    }
-    if (dataLines.length === 0) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(dataLines.join("\n"));
-    } catch {
-      return;
-    }
-    if (!isRecord(parsed)) return;
-
-    if (eventName === "agent_step") {
-      callbacks.onStep?.(parsed as unknown as AgentLoopState);
-    } else if (eventName === "tool_result") {
-      callbacks.onToolResult?.(parsed as { server: string; name: string; ok: boolean; blocked: boolean; observation: string });
-    } else if (eventName === "token" && typeof parsed.text === "string") {
-      callbacks.onToken?.(parsed.text);
-    } else if (eventName === "done") {
-      callbacks.onDone?.(parsed as unknown as AgentDoneEvent);
-    } else if (eventName === "error") {
-      const msg = typeof parsed.detail === "string" ? parsed.detail : "AI Agent gặp lỗi khi chạy vòng lặp";
-      callbacks.onError?.(msg);
-    }
-  };
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (signal?.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf("\n\n");
-      while (boundary !== -1) {
-        handleNamedBlock(buffer.slice(0, boundary));
-        buffer = buffer.slice(boundary + 2);
-        boundary = buffer.indexOf("\n\n");
-      }
-    }
-    const tail = `${buffer}${decoder.decode()}`.trim();
-    if (tail) handleNamedBlock(tail);
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 /** Tải file có xác thực (ndjson/JSON/CSV) và kích hoạt download của trình duyệt. */

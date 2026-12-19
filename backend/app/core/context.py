@@ -7,13 +7,12 @@ và phân quyền theo vai trò RBAC (Role-Based Access Control).
 
 import uuid
 from dataclasses import dataclass
-from typing import Optional, List, Callable
+from typing import Optional
 from fastapi import Depends, HTTPException, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import decode_jwt_token
 from app.models.user import User
@@ -200,20 +199,3 @@ async def require_superuser(
             detail="Truy cập bị từ chối: Yêu cầu quyền Quản trị viên Nền tảng (Platform Super-Admin)",
         )
     return context
-
-
-def require_roles(allowed_roles: List[str]) -> Callable:
-    """Dependency Factory kiểm tra phân quyền RBAC."""
-    allowed_set = {r.upper() for r in allowed_roles}
-
-    async def role_checker(context: TenantContext = Depends(get_current_tenant_context)) -> TenantContext:
-        if context.is_superuser:
-            return context
-        if context.role.upper() not in allowed_set:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Quyền bị từ chối: Yêu cầu một trong các vai trò {allowed_roles}",
-            )
-        return context
-
-    return role_checker
